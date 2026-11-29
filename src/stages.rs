@@ -552,30 +552,34 @@ impl Stages {
             state.position = state.position.advanced(candidate.at)?;
             let mut final_repeat = false;
             let mut final_cycle = false;
-            if let Body::Envelope(c) = &self.stages[stage].body {
-                if let Some(count) = c.repeat_count {
-                    if candidate.port
-                        == if c.playback == Playback::Loop {
-                            "cycle"
-                        } else {
-                            "turned"
-                        }
-                    {
-                        state.traversals =
-                            state.traversals.checked_add(1).ok_or(Error::Overflow)?;
-                        final_repeat = state.traversals == count;
-                        let (start, end) = c.bounds();
-                        final_cycle = final_repeat
-                            && c.playback == Playback::PingPong
-                            && state
-                                .position
-                                .coordinate
-                                .checked_sub(end)?
-                                .checked_div(end.checked_sub(start)?)?
-                                .checked_mod(Time::from_integer(2))?
-                                == Time::ONE;
+            let repeat = match &self.stages[stage].body {
+                Body::Envelope(c) => {
+                    let port = if c.playback == Playback::Loop {
+                        "cycle"
+                    } else {
+                        "turned"
+                    };
+                    if candidate.port == port {
+                        c.repeat_count.map(|count| (c, count))
+                    } else {
+                        None
                     }
                 }
+                _ => None,
+            };
+            if let Some((c, count)) = repeat {
+                state.traversals = state.traversals.checked_add(1).ok_or(Error::Overflow)?;
+                final_repeat = state.traversals == count;
+                let (start, end) = c.bounds();
+                final_cycle = final_repeat
+                    && c.playback == Playback::PingPong
+                    && state
+                        .position
+                        .coordinate
+                        .checked_sub(end)?
+                        .checked_div(end.checked_sub(start)?)?
+                        .checked_mod(Time::from_integer(2))?
+                        == Time::ONE;
             }
             events.emit(self.output(
                 state,

@@ -160,18 +160,17 @@ impl Envelope {
                 "repeat count and bounds require repeated playback",
             ));
         }
-        if let Some((start, end)) = self.loop_bounds {
-            if start < Time::ZERO
+        if self.loop_bounds.is_some_and(|(start, end)| {
+            start < Time::ZERO
                 || start >= end
                 || end > Time::ONE
                 || !self.markers.iter().any(|m| m.position == start)
                 || !self.markers.iter().any(|m| m.position == end)
                 || self.markers.iter().any(|m| m.position > end)
-            {
-                return Err(Error::InvalidDefinition(
-                    "invalid named Envelope loop bounds",
-                ));
-            }
+        }) {
+            return Err(Error::InvalidDefinition(
+                "invalid named Envelope loop bounds",
+            ));
         }
         duration(&self.segments)?;
         duration(&self.release)?;
