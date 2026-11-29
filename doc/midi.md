@@ -4,10 +4,10 @@ The optional Python `envelfo.midi` module and Rust `engelfo::midi` module map al
 observed named values to middy MIDI 1.0 messages. They do not acquire time,
 advance a Patch, send MIDI, own connections, or start threads. Observation times
 and delivery remain host responsibilities. Base Python enveLFO imports remain
-free of middy; the single Rust `engelfo` crate includes MIDI mapping.
+free of middy. The Rust `midi` feature is enabled by default.
 
-Install Python support with `uv sync --extra midi`. Rust uses the MIDI dependency
-declared in the root Cargo manifest. No CLI or audio-device host is added.
+Install Python support with `uv sync --extra midi`. Rust control-only hosts can
+set `default-features = false` on their `engelfo` dependency to omit middy.
 
 ## Mapping contract
 

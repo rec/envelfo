@@ -7,6 +7,8 @@ license = "MIT"
 publish = false
 
 [features]
+default = ["midi"]
+midi = ["dep:middy"]
 snapshots = ["dep:serde", "dep:serde_json"]
 
 [dependencies]
@@ -14,10 +16,14 @@ num-rational = { version = "0.4", default-features = false, features = ["std"] }
 sha2 = "0.10.9"
 serde = { version = "1", features = ["derive", "rc"], optional = true }
 serde_json = { version = "1", features = ["float_roundtrip"], optional = true }
-middy = { git = "ssh://git@github.com/rec/middy.git", rev = "de70dfaf194b920c82903e9c68f7c5dd1e4290ad" }
+middy = { git = "ssh://git@github.com/rec/middy.git", rev = "de70dfaf194b920c82903e9c68f7c5dd1e4290ad", optional = true }
 
 [dev-dependencies]
 serde_json = { version = "1", features = ["preserve_order"] }
+
+[[test]]
+name = "midi"
+required-features = ["midi"]
 
 [[bench]]
 name = "patch"

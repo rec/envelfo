@@ -1,6 +1,7 @@
 name: Release library checks
 
 on:
+  workflow_dispatch:
   release:
     types: [published]
 
@@ -75,23 +76,23 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, windows-2025, macos-15]
-        features: ["", "snapshots"]
+        features: ["", "snapshots", "midi", "midi,snapshots"]
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
       - name: Install Linux native prerequisites
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && contains(matrix.features, 'midi')
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev pkg-config
       - name: Check Rust library
         run: |
           cargo fmt --all --check
-          cargo clippy --all-targets --locked --features "${{ matrix.features }}" -- -D warnings
-          cargo test --locked --features "${{ matrix.features }}"
-          cargo test --locked --release --features "${{ matrix.features }}"
-          cargo build --locked --features "${{ matrix.features }}"
-          cargo doc --locked --no-deps --features "${{ matrix.features }}"
+          cargo clippy --all-targets --locked --no-default-features --features "${{ matrix.features }}" -- -D warnings
+          cargo test --locked --no-default-features --features "${{ matrix.features }}"
+          cargo test --locked --release --no-default-features --features "${{ matrix.features }}"
+          cargo build --locked --no-default-features --features "${{ matrix.features }}"
+          cargo doc --locked --no-deps --no-default-features --features "${{ matrix.features }}"
 
   midi:
     runs-on: ${{ matrix.os }}

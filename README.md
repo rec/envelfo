@@ -187,6 +187,8 @@ The tested API example lives in the crate's documentation.
 
 The crate is distributed through Git with `publish = false`. Rust consumers use
 `engelfo` in Cargo dependencies and imports; MIDI mapping is `engelfo::midi`.
+Use `default-features = false` for a control-only dependency without middy
+or its native MIDI build requirements.
 Existing consumers pinned to the former crate names need an explicit dependency
 and import update when adopting this revision.
 
@@ -376,7 +378,7 @@ and explicit exclusions. No release is created or published by these checks.
 ## Optional MIDI control output
 
 Install `enveLFO[midi]` (`uv sync --extra midi`) for `envelfo.midi`, or select the
-Rust `engelfo::midi` module. Map observed named values to middy CC, fine-CC and
+Rust `engelfo::midi` module with the default `midi` feature. Map observed named values to middy CC, fine-CC and
 RPN/NRPN Set commands with explicit source ranges, integer quantization and
 wire-byte admission limits. The host confirms successful delivery; partial or
 uncertain sends require explicit recovery. The mapper owns no ports, clock or

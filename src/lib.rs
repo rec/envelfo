@@ -15,6 +15,7 @@
 pub mod approach;
 pub mod envelope;
 pub mod lfo;
+#[cfg(feature = "midi")]
 pub mod midi;
 pub mod patch;
 mod playback;
