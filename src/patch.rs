@@ -203,9 +203,16 @@ impl PatchStorage {
         })
     }
 
-    fn begin(&mut self, state: &PatchState) -> Result<(), Error> {
+    fn begin(&mut self, patch: &Patch, state: &PatchState) -> Result<(), Error> {
         self.events.clear();
         self.values.clear();
+        state.check_definition(patch)?;
+        if !matches!((&self.next.definition, &state.definition), (Some(a), Some(b)) if Arc::ptr_eq(a, b))
+        {
+            return Err(Error::InvalidDefinition(
+                "Patch storage belongs to another state lineage",
+            ));
+        }
         if state.pending.len() > self.scratch.pending_limit.unwrap_or(4096) {
             return Err(Error::PendingCapacity);
         }
@@ -234,6 +241,7 @@ impl PatchStorage {
 
 #[derive(Debug, PartialEq)]
 pub struct PatchState {
+    definition: Option<Arc<Patch>>,
     at: Time,
     cursor: Time,
     name: String,
@@ -250,6 +258,7 @@ pub struct PatchState {
 impl Clone for PatchState {
     fn clone(&self) -> Self {
         Self {
+            definition: self.definition.clone(),
             at: self.at,
             cursor: self.cursor,
             name: self.name.clone(),
@@ -272,6 +281,8 @@ pub(crate) mod snapshot {
     #[derive(serde::Serialize, serde::Deserialize)]
     #[serde(remote = "PatchState", deny_unknown_fields)]
     pub(crate) struct State {
+        #[serde(skip)]
+        definition: Option<Arc<Patch>>,
         at: Time,
         cursor: Time,
         name: String,
@@ -285,7 +296,12 @@ pub(crate) mod snapshot {
         observed_at: Option<Time>,
     }
 
+    pub(crate) fn bind(body: &Patch, state: &mut PatchState) {
+        state.definition = Some(Arc::new(body.clone()));
+    }
+
     pub(crate) fn validate(body: &Patch, state: &PatchState) -> Result<(), Error> {
+        state.check_definition(body)?;
         let order = body.validate()?;
         let invalid = Error::InvalidDefinition("invalid Patch snapshot state");
         let size = body.children.len();
@@ -348,6 +364,15 @@ pub(crate) mod snapshot {
 }
 
 impl PatchState {
+    fn check_definition(&self, patch: &Patch) -> Result<(), Error> {
+        if self.definition.as_deref() == Some(patch) {
+            Ok(())
+        } else {
+            Err(Error::InvalidDefinition(
+                "state belongs to another Patch definition",
+            ))
+        }
+    }
     pub fn pending_count(&self) -> usize {
         self.pending.len()
     }
@@ -373,7 +398,7 @@ impl Patch {
         clock: &impl ClockMapping,
         storage: &mut PatchStorage,
     ) -> Result<(), Error> {
-        storage.begin(state)?;
+        storage.begin(self, state)?;
         let result = (|| {
             if keys.is_some_and(|k| k.connections.len() != self.connections.len()) {
                 return Err(Error::InvalidDefinition("connection stream count mismatch"));
@@ -454,7 +479,7 @@ impl Patch {
         clock: &impl ClockMapping,
         storage: &mut PatchStorage,
     ) -> Result<(), Error> {
-        storage.begin(state)?;
+        storage.begin(self, state)?;
         let names = Arc::clone(&storage.scratch.names);
         let result = (|| {
             if at < state.at {
@@ -506,7 +531,7 @@ impl Patch {
         inclusive: bool,
         storage: &mut PatchStorage,
     ) -> Result<(), Error> {
-        storage.begin(state)?;
+        storage.begin(self, state)?;
         let names = Arc::clone(&storage.scratch.names);
         let result = (|| {
             if event.at < state.at {
@@ -558,7 +583,7 @@ impl Patch {
         clock: &impl ClockMapping,
         storage: &mut PatchStorage,
     ) -> Result<(), Error> {
-        storage.begin(state)?;
+        storage.begin(self, state)?;
         let names = Arc::clone(&storage.scratch.names);
         let result = (|| {
             if at < state.at {
@@ -613,6 +638,7 @@ impl Patch {
             })
             .collect::<Result<_, Error>>()?;
         Ok(PatchState {
+            definition: Some(Arc::new(self.clone())),
             at,
             cursor: at,
             name: name.into(),
@@ -801,6 +827,7 @@ impl Patch {
     }
 
     pub fn set_input(&self, state: &mut PatchState, child: &str, value: f64) -> Result<(), Error> {
+        state.check_definition(self)?;
         let index = self.index(child)?;
         if self.children[index].node != Node::Input || !value.is_finite() {
             return Err(Error::InvalidSignal);
@@ -817,6 +844,7 @@ impl Patch {
         at: Time,
         clock: &impl ClockMapping,
     ) -> Result<crate::lfo::Value, Error> {
+        state.check_definition(self)?;
         let index = self.index(child)?;
         let local = clock.local_time(child, at)?;
         match (&self.children[index].node, &state.children[index]) {
@@ -829,6 +857,7 @@ impl Patch {
     }
 
     pub fn next_ordinal(&self, state: &PatchState, child: &str) -> Result<u64, Error> {
+        state.check_definition(self)?;
         state.children[self.index(child)?]
             .as_ref()
             .ok_or(Error::Unsupported("child is not an executable generator"))?
@@ -1041,16 +1070,6 @@ impl Patch {
     ) -> Result<(), Error> {
         let source = &self.children[source].name;
         let port = event.port;
-        for output in &self.event_outputs {
-            if output.source.child == *source && output.source.port == port {
-                emitted.emit(OutputEvent {
-                    at: seconds,
-                    port: output.name.as_str(),
-                    stage: event.stage,
-                    activation: event.activation,
-                })?;
-            }
-        }
         for (order, connection) in self.connections.iter().enumerate() {
             if connection.source.child != *source || connection.source.port != port {
                 continue;
@@ -1065,6 +1084,16 @@ impl Patch {
                     target: self.index(&connection.target)?,
                     action: Arc::clone(&scratch.actions[order]),
                 });
+            }
+        }
+        for output in &self.event_outputs {
+            if output.source.child == *source && output.source.port == port {
+                emitted.emit(OutputEvent {
+                    at: seconds,
+                    port: output.name.as_str(),
+                    stage: event.stage,
+                    activation: event.activation,
+                })?;
             }
         }
         Ok(())
@@ -1273,14 +1302,11 @@ impl Patch {
             // Equal-order entries at this time have identical commands, targets
             // and timestamps, so their relative order cannot change delivery.
             scratch.due.sort_unstable_by_key(|e| e.order);
+            if !scratch.due.is_empty() {
+                state.pending.retain(|e| e.at != seconds);
+            }
             for due_index in 0..scratch.due.len() {
                 let event = scratch.due[due_index].clone();
-                let index = state
-                    .pending
-                    .iter()
-                    .position(|e| e == &event)
-                    .expect("due delivery remains queued");
-                state.pending.remove(index);
                 processed += 1;
                 if *event.action == ConnectionAction::Capture {
                     state.retained[event.target] = None;
@@ -1436,6 +1462,7 @@ fn clone_buffer<T: Clone>(source: &Vec<T>) -> Vec<T> {
 
 impl Scratch {
     fn new(patch: &Patch, state: &mut PatchState) -> Result<Self, Error> {
+        state.check_definition(patch)?;
         let mut envelopes = Vec::with_capacity(patch.children.len());
         for (child, current) in patch.children.iter().zip(&mut state.children) {
             envelopes.push(match (&child.node, current) {
@@ -1585,6 +1612,9 @@ struct OwnedEvents(Vec<OutputEvent>);
 
 impl<'a> EventSink<'a> for OwnedEvents {
     fn emit(&mut self, event: OutputEvent<&'a str>) -> Result<(), Error> {
+        if self.0.len() >= 4096 {
+            return Err(Error::Capacity);
+        }
         self.0.push(OutputEvent {
             at: event.at,
             port: event.port.into(),

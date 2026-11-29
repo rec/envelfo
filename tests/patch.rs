@@ -45,6 +45,55 @@ fn captured_patch() -> Patch {
 }
 
 #[test]
+fn patch_state_rejects_added_or_reordered_children() {
+    let mut body = captured_patch();
+    let mut state = body
+        .initial(Time::ZERO, "voice", 0, None, &Seconds)
+        .unwrap();
+    body.children.push(child("host", Node::Input));
+    assert!(body.set_input(&mut state, "host", 1.0).is_err());
+    let mut state = body
+        .initial(Time::ZERO, "voice", 0, None, &Seconds)
+        .unwrap();
+    body.children.swap(0, 1);
+    assert!(body.set_input(&mut state, "host", 1.0).is_err());
+    assert!(body.next_ordinal(&state, "envelope").is_err());
+    assert!(
+        body.child_value(&state, "envelope", Time::ZERO, &Seconds)
+            .is_err()
+    );
+}
+
+#[test]
+fn allocating_patch_counts_each_export_and_rolls_back_on_overflow() {
+    let mut body = clock_patch(ConnectionAction::Sample);
+    let source = body.event_outputs[0].source.clone();
+    body.connections.clear();
+    body.event_outputs = (0..64)
+        .map(|i| EventOutput {
+            name: format!("export{i}"),
+            source: source.clone(),
+        })
+        .collect();
+    let mut state = body
+        .initial(Time::ZERO, "voice", 0, None, &Seconds)
+        .unwrap();
+    let original = state.clone();
+    assert_eq!(
+        body.advance(&mut state, t(65, 1), t(66, 1), &Seconds),
+        Err(Error::Capacity)
+    );
+    assert_eq!(state, original);
+    assert_eq!(
+        body.advance(&mut state, t(64, 1), t(65, 1), &Seconds)
+            .unwrap()
+            .events
+            .len(),
+        4096
+    );
+}
+
+#[test]
 fn captured_patch_observations_reuse_storage_across_cloned_continuations_and_errors() {
     let body = captured_patch();
     let mut expected = body

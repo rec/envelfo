@@ -201,12 +201,17 @@ impl Mapper {
             }
             // Cap the elapsed interval before multiplication, so a long silence
             // cannot overflow merely while refilling an already bounded bucket.
-            let needed = self.burst.checked_sub(self.tokens)?;
-            let refill_time = needed.checked_div(self.byte_rate)?;
-            let elapsed = at.checked_sub(previous)?;
+            // Products of two i64 components fit in i128. Ratio compares
+            // fractions without multiplying their denominators together.
+            let wide = |t: Time| {
+                num_rational::Ratio::new_raw(i128::from(t.numerator()), i128::from(t.denominator()))
+            };
+            let elapsed = wide(at) - wide(previous);
+            let refill_time = (wide(self.burst) - wide(self.tokens)) / wide(self.byte_rate);
             if elapsed >= refill_time {
                 self.burst
             } else {
+                let elapsed = at.checked_sub(previous)?;
                 self.tokens
                     .checked_add(elapsed.checked_mul(self.byte_rate)?)?
             }

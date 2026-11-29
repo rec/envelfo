@@ -153,8 +153,10 @@ identities, so audio snapshots and seeded results retain their random streams.
 Standalone and audio-host traces must use matching identities when comparing
 chance streams, rather than assuming a global host connection index.
 
-The pending queue and emitted/delivered event work per advancement are bounded
-at 4096. Capacity errors are explicit and leave the supplied snapshot unchanged.
+The pending queue and scheduler processing budget each have a limit of 4096.
+Each public advance, command or settle call can also return up to 4096 exported
+events, counting every matching output name, including threshold edges.
+Capacity errors leave the supplied snapshot unchanged.
 NumPy block acceleration and voice ownership remain enge adapter responsibilities.
 
 `PreparedPatch` joins already validated generators and signal operators into one
@@ -168,7 +170,9 @@ Authored uFor Patches continue to inherit their declared clock and scope.
 batches without manufacturing signal observations or losing unrelated boundaries.
 `next_patch_event` queries the next exact host boundary. Audio hosts can sample
 event-free leaves in blocks and pass their lists to `observe_block` for shared
-stateless graph evaluation. Retained operators still require explicit individual
+stateless graph evaluation. Supply equal-length channels with finite samples.
+A zero-frame block, including an empty input mapping, returns an empty list
+for each declared output. Retained operators still require explicit individual
 observations. These APIs do not import NumPy or acquire their own clocks.
 
 enge now uses this scheduler for Python graph playback and routed connections,
@@ -278,9 +282,12 @@ RustCrypto's SHA-256 implementation, with no Python or audio dependency.
 
 Patch state can be cloned for independent continuation. Failed calls roll back
 all child state, retained observations, gates, random draws and pending events.
-Pending queues and processed events retain their separate 4096 limits. This
+Pending queues, processed events and returned events have separate 4096 limits
+in the allocating API. Each matching output name consumes one returned event. This
 allocating API does not promise an allocation-free real-time callback. Public
 normalized definitions must remain unchanged while using initialized state.
+State shares a copy of its initialization definition across clones. Public Patch
+operations compare the supplied definition against that copy and reject changes.
 
 For bounded execution, call
 `Patch::prepare_storage(state, pending_capacity, event_capacity)` outside the

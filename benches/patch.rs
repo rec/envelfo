@@ -26,6 +26,7 @@ const WARMUP: usize = 256;
 const ITERATIONS: usize = 4000;
 
 fn main() {
+    benchmark_due_burst();
     println!("workload\tmedian_ns/op\tmin_ns/op\tmax_ns/op\talloc+realloc/op\trequested_bytes/op");
     measure("scalar-lfo", || {
         let body = wave();
@@ -58,6 +59,30 @@ fn main() {
             }
         });
     }
+}
+
+fn benchmark_due_burst() {
+    let mut patch = fanout(1.0);
+    patch.children.truncate(2);
+    let mut connection = patch.connections[0].clone();
+    connection.delay = Time::new(1, 256).unwrap();
+    patch.connections = vec![connection; 4096];
+    let tick = Time::new(1, 256).unwrap();
+    let due = Time::new(1, 128).unwrap();
+    let mut state = patch
+        .initial(Time::ZERO, "burst", 0, None, &Seconds)
+        .unwrap();
+    let mut storage = patch.prepare_storage(&mut state, 4096, 0).unwrap();
+    patch
+        .settle_into(&mut state, tick, true, &Seconds, &mut storage)
+        .unwrap();
+    assert_eq!(state.pending_count(), 4096);
+    let start = Instant::now();
+    patch
+        .settle_into(&mut state, due, true, &Seconds, &mut storage)
+        .unwrap();
+    println!("4096 same-time deliveries: {:?}", start.elapsed());
+    assert_eq!(state.pending_count(), 0);
 }
 
 fn measure<Work: FnMut()>(name: &str, setup: impl Fn() -> Work) {

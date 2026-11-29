@@ -62,9 +62,9 @@ impl Snapshot {
     /// are exact JSON integers. Consumers must not round integers through f64.
     pub fn to_json(&self) -> Result<String, Error> {
         self.validate()?;
-        serde_json::to_string(&Document {
+        serde_json::to_string(&BorrowedDocument {
             version: 1,
-            snapshot: self.clone(),
+            snapshot: self,
         })
         .map_err(Error::Json)
     }
@@ -72,9 +72,12 @@ impl Snapshot {
     /// Load a complete definition and state without advancing time or drawing
     /// random values. Unknown versions and invalid definitions/states are errors.
     pub fn from_json(json: &str) -> Result<Self, Error> {
-        let document: Document = serde_json::from_str(json).map_err(Error::Json)?;
+        let mut document: Document = serde_json::from_str(json).map_err(Error::Json)?;
         if document.version != 1 {
             return Err(Error::Version(document.version));
+        }
+        if let Self::Patch { definition, state } = &mut document.snapshot {
+            crate::patch::snapshot::bind(definition, state);
         }
         document.snapshot.validate()?;
         Ok(document.snapshot)
@@ -120,7 +123,14 @@ impl std::error::Error for Error {
     }
 }
 
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(serde::Serialize)]
+struct BorrowedDocument<'a> {
+    version: u32,
+    #[serde(serialize_with = "Wire::serialize")]
+    snapshot: &'a Snapshot,
+}
+
+#[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Document {
     version: u32,

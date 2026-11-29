@@ -95,3 +95,73 @@ def test_failed_prepared_command_does_not_change_snapshot_containers() -> None:
             envelfo.EnvelfoEvent(at=Fraction(1), ordinal=0, action='sample'),
         )
     assert state.model_dump_json() == before
+
+
+def test_block_requires_equal_channel_lengths_and_returns_empty_outputs() -> None:
+    body = patch.PreparedPatch(
+        envelfos={n: envelfo.LFO(rate=1) for n in ('a', 'b')}, outputs={'level': 'a'}
+    )
+    assert patch.observe_block(body, {}) == {'level': []}
+    for channels in ({'a': [1.0], 'b': []}, {'b': [], 'a': [1.0]}):
+        with pytest.raises(ValueError, match='frame count'):
+            patch.observe_block(body, channels)
+
+
+def test_host_samples_cannot_replace_an_operator_or_hide_missing_inputs() -> None:
+    body = patch.PreparedPatch(
+        envelfos={
+            'host': envelfo.LFO(rate=1),
+            'level': envelfo.Affine(input='host', scale=1, offset=0),
+        },
+        inputs=['host'],
+        outputs={'level': 'level'},
+    )
+    state = patch.initial_patch(body, Fraction(0))
+    for samples in ({'level': 1.0}, {'host': float('inf')}, {}):
+        with pytest.raises(ValueError, match='host input|missing signal'):
+            patch.advance_patch(
+                body, state, Fraction(0), next_delivery=Fraction(1), inputs=samples
+            )
+    body.signal_order.clear()
+    body.envelfos['gain'] = envelfo.Affine(input='level', scale=2, offset=0)
+    body.outputs['level'] = 'gain'
+    assert patch.observe_block(body, {'host': [0.25]}) == {'level': [0.5]}
+    del body.envelfos['level']
+    with pytest.raises(ValueError, match='missing Patch signal dependency: level'):
+        patch.observe_block(body, {'host': [0.25]})
+    body.connection_identities.append('extra')
+    with pytest.raises(ValueError, match='identity count'):
+        patch.initial_patch(body, Fraction(0))
+
+
+def test_threshold_export_fanout_rolls_back_at_the_limit() -> None:
+    body = patch.PreparedPatch(
+        envelfos={
+            'host': envelfo.LFO(rate=1),
+            'edge': envelfo.Threshold(input='host', lower=0, upper=1),
+        },
+        inputs=['host'],
+        outputs={'value': 'edge'},
+        event_outputs={str(i): 'edge.rising' for i in range(4097)},
+    )
+    state = patch.initial_patch(body, Fraction(0))
+    state = patch.advance_patch(
+        body, state, Fraction(0), next_delivery=Fraction(1), inputs={'host': 0.0}
+    ).state
+    with pytest.raises(ValueError, match='emitted event capacity'):
+        patch.advance_patch(
+            body, state, Fraction(1), next_delivery=Fraction(2), inputs={'host': 1.0}
+        )
+    body.event_outputs.pop('4096')
+    assert (
+        len(
+            patch.advance_patch(
+                body,
+                state,
+                Fraction(1),
+                next_delivery=Fraction(2),
+                inputs={'host': 1.0},
+            ).events
+        )
+        == 4096
+    )

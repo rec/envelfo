@@ -157,6 +157,30 @@ fn only_the_owning_mapper_can_confirm_a_current_batch() {
 }
 
 #[test]
+fn refill_compares_extreme_and_fractional_timestamps_exactly() {
+    let mut mapper = Mapper::new(vec![mapping()], 2, 3).unwrap();
+    let value = BTreeMap::from([("x".into(), 0.0)]);
+    let changed = BTreeMap::from([("x".into(), 1.0)]);
+    let first = mapper
+        .prepare(Time::from_integer(i64::MIN), &value)
+        .unwrap();
+    mapper.confirm(&first).unwrap();
+    let next = mapper.prepare(Time::ZERO, &changed).unwrap();
+    mapper.confirm(&next).unwrap();
+    assert!(matches!(
+        mapper.prepare(Time::new(149, 100).unwrap(), &value),
+        Err(Error::Budget)
+    ));
+    assert_eq!(
+        mapper
+            .prepare(Time::new(3, 2).unwrap(), &value)
+            .unwrap()
+            .wire_bytes(),
+        3
+    );
+}
+
+#[test]
 fn bad_values_do_not_admit_a_batch_or_change_the_delivery_cache() {
     let mut mapper = Mapper::new(vec![mapping()], 100, 3).unwrap();
     for value in [f64::NAN, f64::INFINITY, -0.01, 1.01] {
