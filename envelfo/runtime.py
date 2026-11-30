@@ -1,7 +1,7 @@
 """NumPy-free scalar and staged Envelfo execution."""
 
 from fractions import Fraction
-from math import ceil, floor
+from math import ceil, floor, isfinite
 from typing import Literal
 
 from ufor import control, envelfo, envelope, lfo, oscillator, segments
@@ -411,6 +411,68 @@ def envelfo_event(
             )
         )
     raise ValueError('envelfo state does not match its definition')
+
+
+def choke_release(
+    definition: envelfo.Envelope,
+    state: envelfo.EnvelfoState,
+    at: Fraction,
+    ordinal: int,
+    time_constant_seconds: float,
+) -> envelfo.EnvelfoState:
+    """Capture a choke release or shorten a still-running release exponential."""
+    if not definition.release or not isinstance(
+        first := definition.release[0], ExponentialApproach
+    ):
+        raise ValueError(
+            'choke release requires a first captured exponential release segment'
+        )
+    if not isfinite(time_constant_seconds) or time_constant_seconds < 0:
+        raise ValueError('invalid choke release time constant')
+    runtime = state.runtime
+    if (
+        not isinstance(runtime, envelfo.EnvelopeState)
+        or runtime.resolved_segments is None
+    ):
+        raise ValueError('captured Envelope requires resolved continuation state')
+    event = control.ControlEvent(at=at, ordinal=ordinal)
+    control.check_order(runtime.at, runtime.ordinal, event)
+    previous_end = envelope_complete_at(definition, state)
+    if previous_end is not None and at >= previous_end:
+        return state
+    position = _position_at(runtime.position, at)
+    accepted = {'at': at, 'ordinal': ordinal, 'position': position}
+    parts = runtime.resolved_segments
+    can_shorten = (
+        previous_end is not None
+        and bool(parts)
+        and parts[0].curve != 0
+        and max(Fraction(0), position.coordinate)
+        * sum((p.duration for p in parts), Fraction(0))
+        < parts[0].duration
+    )
+    if runtime.phase == 'on' or can_shorten:
+        observed = envelfo_at(definition, state, at)
+        if observed.status != 'complete':
+            release = [
+                first.model_copy(update={'time_constant': time_constant_seconds}),
+                *definition.release[1:],
+            ]
+            resolved = _resolve_phase(release, observed.value)
+            total = sum((p.duration for p in resolved), Fraction(0))
+            if previous_end is None or total < previous_end - at:
+                accepted.update(
+                    phase='release',
+                    start_value=observed.value,
+                    segment_index=0,
+                    resolved_segments=resolved,
+                    position=envelfo.EnvelfoPosition(
+                        at=at,
+                        coordinate=Fraction(0),
+                        rate=Fraction(1) / total if total else Fraction(0),
+                    ),
+                )
+    return state.model_copy(update={'runtime': runtime.model_copy(update=accepted)})
 
 
 def envelope_complete_at(

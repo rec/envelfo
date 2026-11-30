@@ -8,11 +8,60 @@ from ufor.envelfo import EnvelfoEvent, EnvelfoState, Envelope, EnvelopeState
 from ufor.segments import Segment
 
 from envelfo.runtime import (
+    choke_release,
     envelfo_at,
     envelfo_event,
     envelope_complete_at,
     initial_envelfo,
 )
+
+
+def test_choke_captures_and_shortens_without_replaying_the_terminal_fade() -> None:
+    approach = ExponentialApproach(
+        asymptote=0,
+        time_constant=1,
+        minimum_time_constant=0.1,
+        threshold=0.5,
+        transition_to=0.25,
+        transition_seconds=0.125,
+    )
+    body = Envelope(
+        initial=1,
+        segments=[Segment(duration=1, to=1)],
+        release=[approach, Segment(duration=Fraction(1, 8), to=0)],
+    )
+    attack = envelfo_event(
+        body,
+        initial_envelfo(body, Fraction(0)),
+        EnvelfoEvent(at=Fraction(0), ordinal=0, action='note_on'),
+    )
+    release = choke_release(body, attack, Fraction(0), 1, 0.5)
+    assert envelfo_at(body, release, Fraction(0)).value == 1.0
+    at = Fraction(1, 16)
+    end = envelope_complete_at(body, release)
+    assert end is not None
+    slower = choke_release(body, release, at, 0, 2.0)
+    assert envelope_complete_at(body, slower) == end
+    assert envelfo_at(body, slower, at) == envelfo_at(body, release, at)
+    faster = choke_release(body, slower, at, 1, 0.01)
+    minimum = choke_release(body, slower, at, 1, 0.1)
+    assert faster == minimum
+    assert envelfo_at(body, faster, at) == envelfo_at(body, release, at)
+    shortened = envelope_complete_at(body, faster)
+    assert shortened is not None and shortened < end
+    after_exponential = shortened - Fraction(3, 16)
+    restored = EnvelfoState.model_validate_json(faster.model_dump_json())
+    last = choke_release(body, restored, after_exponential, 0, 0.0)
+    assert envelfo_at(body, last, after_exponential) == envelfo_at(
+        body, faster, after_exponential
+    )
+    assert envelope_complete_at(body, last) == shortened
+    assert envelfo_at(body, last, shortened - Fraction(1, 8)).value == 0.25
+    assert envelfo_at(body, last, shortened).value == 0.0
+    assert choke_release(body, last, shortened + 1, 0, 0.0) == last
+    immediate_fade = choke_release(body, release, at, 0, 0.0)
+    assert envelope_complete_at(body, immediate_fade) == at + Fraction(1, 4)
+    assert envelfo_at(body, immediate_fade, at) == envelfo_at(body, release, at)
 
 
 @pytest.mark.parametrize(

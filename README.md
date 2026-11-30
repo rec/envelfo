@@ -22,6 +22,22 @@ frame clocks set `clock_units_per_second` so rounding occurs in seconds before
 conversion to frame coordinates. Run `cargo test -p engelfo --features
 snapshots` for native conformance and continuation checks.
 
+For sampler chokes, use `envelfo.runtime.choke_release(definition, state, at,
+ordinal, time_constant_seconds)` in Python. Rust hosts use
+`Envelope::choke_release_with_storage(state, storage, at, ordinal,
+time_constant_seconds)` with buffers from `prepare_commands`. Rust mutates
+state in place without heap operations. Python returns the updated state.
+
+The first release segment must be a captured exponential. The override
+captures the current level and retains the authored minimum, threshold,
+terminal fade and later segments. Zero skips the exponential and starts the
+authored fade. A repeated choke replaces a running exponential only when the
+new release finishes sooner. During the terminal fade or a later segment, the
+release continues along its existing curve. The operation uses the envelope's
+clock for `at` and seconds for the time constant. Save continuation through
+the existing envelope snapshots and prepare Rust command buffers again after
+restoring.
+
 Envelope segments may have `duration: null`: they hold the incoming level until
 an explicit `advance` command enters the next segment. There is no destination
 or curve on an indefinite segment. Note-off bypasses attack/sustain waits and

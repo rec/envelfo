@@ -1,9 +1,101 @@
+use engelfo::approach::ExponentialApproach;
 use engelfo::envelope::{
     Envelope, EnvelopeCommand, Initial, Marker, Playback, Retrigger, Segment, Start,
 };
 use engelfo::lfo::{Command, Direction};
 use engelfo::time::Time;
 use engelfo::{Error, Status};
+
+#[path = "support/allocations.rs"]
+mod allocations;
+use allocations::ALLOCATIONS;
+
+#[test]
+fn prepared_choke_captures_shortens_and_preserves_the_terminal_fade() {
+    let mut body = Envelope::new(1.0, vec![segment(Time::ONE, 1.0)]).unwrap();
+    body.release = vec![
+        Segment {
+            approach: Some(ExponentialApproach {
+                clock_units_per_second: Time::ONE,
+                asymptote: 0.0,
+                time_constant: 1.0,
+                minimum_time_constant: 0.1,
+                threshold: 0.5,
+                transition_to: 0.25,
+                transition_seconds: 0.125,
+                minimum_transition_distance: 0.0,
+            }),
+            ..segment(Time::ZERO, 0.25)
+        },
+        segment(t(1, 8), 0.0),
+    ];
+    let mut state = body.initial(Time::ZERO).unwrap();
+    body.command(&mut state, Time::ZERO, 0, EnvelopeCommand::Start)
+        .unwrap();
+    let mut storage = body.prepare_commands(&mut state).unwrap();
+    ALLOCATIONS.set(Some(0));
+    let result = body.choke_release_with_storage(&mut state, &mut storage, Time::ZERO, 1, 0.5);
+    let operations = ALLOCATIONS.replace(None).unwrap();
+    assert_eq!(operations, 0);
+    result.unwrap();
+    assert_eq!(body.value(&state, Time::ZERO).unwrap().value, 1.0);
+    let end = body.complete_at(&state).unwrap().unwrap();
+    let at = t(1, 16);
+    let captured = body.value(&state, at).unwrap();
+    body.choke_release_with_storage(&mut state, &mut storage, at, 0, 2.0)
+        .unwrap();
+    assert_eq!(body.complete_at(&state).unwrap(), Some(end));
+    assert_eq!(body.value(&state, at).unwrap(), captured);
+
+    ALLOCATIONS.set(Some(0));
+    let result = body.choke_release_with_storage(&mut state, &mut storage, at, 1, 0.01);
+    let operations = ALLOCATIONS.replace(None).unwrap();
+    assert_eq!(operations, 0);
+    result.unwrap();
+    assert_eq!(body.value(&state, at).unwrap(), captured);
+    let shortened = body.complete_at(&state).unwrap().unwrap();
+    assert!(shortened < end);
+    let before = state.clone();
+    assert_eq!(
+        body.choke_release_with_storage(&mut state, &mut storage, at, 1, 0.0),
+        Err(Error::EventOrder)
+    );
+    assert_eq!(state, before);
+
+    #[cfg(feature = "snapshots")]
+    let (body, mut state, mut storage) = {
+        use engelfo::snapshot::Snapshot;
+        let json = Snapshot::Envelope {
+            definition: body,
+            state,
+        }
+        .to_json()
+        .unwrap();
+        let Snapshot::Envelope {
+            definition,
+            mut state,
+        } = Snapshot::from_json(&json).unwrap()
+        else {
+            unreachable!()
+        };
+        let storage = definition.prepare_commands(&mut state).unwrap();
+        (definition, state, storage)
+    };
+
+    let fade = shortened.checked_sub(t(3, 16)).unwrap();
+    let fading = body.value(&state, fade).unwrap();
+    body.choke_release_with_storage(&mut state, &mut storage, fade, 0, 0.0)
+        .unwrap();
+    assert_eq!(body.value(&state, fade).unwrap(), fading);
+    assert_eq!(body.complete_at(&state).unwrap(), Some(shortened));
+    let appended = shortened.checked_sub(t(1, 8)).unwrap();
+    assert_eq!(body.value(&state, appended).unwrap().value, 0.25);
+    assert_eq!(body.value(&state, shortened).unwrap().value, 0.0);
+    let finished = shortened.checked_add(Time::ONE).unwrap();
+    body.choke_release_with_storage(&mut state, &mut storage, finished, 0, 0.0)
+        .unwrap();
+    assert_eq!(body.complete_at(&state).unwrap(), Some(shortened));
+}
 
 #[test]
 fn release_captures_the_in_flight_level_and_retrigger_policy_is_explicit() {

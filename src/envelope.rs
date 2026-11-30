@@ -1,7 +1,8 @@
 //! Normalized envelope definitions and exact attack/release playback.
 
 use crate::approach::{
-    ExponentialApproach, resolve_segments, resolve_segments_into, resolved_capacity,
+    ExponentialApproach, resolve_segments, resolve_segments_into,
+    resolve_segments_with_override_into, resolved_capacity,
 };
 use crate::lfo::{Command, Direction, Value};
 use crate::playback::{Position, check_order};
@@ -215,6 +216,7 @@ impl Envelope {
             complete_coordinate: None,
             segment_index: 0,
             resolved_segments,
+            release_time_constant: None,
         })
     }
 
@@ -319,6 +321,87 @@ impl Envelope {
         self.command_with_storage(state, &mut storage, at, ordinal, command)
     }
 
+    /// Resolve a choke release from the observed level, using prepared command
+    /// buffers. Repeated chokes can shorten only the running exponential.
+    pub fn choke_release_with_storage(
+        &self,
+        state: &mut EnvelopeState,
+        storage: &mut EnvelopeCommandStorage,
+        at: Time,
+        ordinal: u64,
+        time_constant_seconds: f64,
+    ) -> Result<(), Error> {
+        if self
+            .release
+            .first()
+            .is_none_or(|part| part.approach.is_none())
+        {
+            return Err(Error::Unsupported(
+                "choke release requires a first captured exponential release segment",
+            ));
+        }
+        if !time_constant_seconds.is_finite() || time_constant_seconds < 0.0 {
+            return Err(Error::InvalidDefinition(
+                "invalid choke release time constant",
+            ));
+        }
+        self.check_command_capacity(state, storage)?;
+        check_order(state.position.at, state.ordinal, at, ordinal)?;
+        let previous_end = if state.phase == Phase::Release {
+            self.complete_at(state)?
+        } else {
+            None
+        };
+        if previous_end.is_some_and(|end| at >= end) {
+            return Ok(());
+        }
+        let position = state.position.advanced(at)?;
+        let can_shorten = if previous_end.is_some() {
+            let parts = state.resolved_segments.as_ref().unwrap();
+            let first = &parts[0];
+            first.curve != 0.0
+                && position
+                    .coordinate
+                    .max(Time::ZERO)
+                    .checked_mul(duration(parts)?)?
+                    < first.duration.unwrap()
+        } else {
+            false
+        };
+        if state.phase == Phase::On || can_shorten {
+            let observed = self.value(state, at)?;
+            if observed.status != Status::Complete {
+                let next = &mut storage.next;
+                next.clone_from(state);
+                let parts = next.resolved_segments.as_mut().unwrap();
+                resolve_segments_with_override_into(
+                    &self.release,
+                    observed.value,
+                    parts,
+                    Some(time_constant_seconds),
+                )?;
+                let total = duration(parts)?;
+                if previous_end
+                    .map(|end| end.checked_sub(at))
+                    .transpose()?
+                    .is_none_or(|remaining| total < remaining)
+                {
+                    next.position = Position::new(at, Time::ZERO, rate(parts)?);
+                    next.ordinal = Some(ordinal);
+                    next.phase = Phase::Release;
+                    next.start_value = observed.value;
+                    next.segment_index = 0;
+                    next.release_time_constant = Some(time_constant_seconds);
+                    state.clone_from(next);
+                    return Ok(());
+                }
+            }
+        }
+        state.position = position;
+        state.ordinal = Some(ordinal);
+        Ok(())
+    }
+
     /// Transactional commands with no heap operations after preparation.
     pub fn command_with_storage(
         &self,
@@ -328,19 +411,7 @@ impl Envelope {
         ordinal: u64,
         command: EnvelopeCommand,
     ) -> Result<(), Error> {
-        if self.captured() {
-            let capacity =
-                resolved_capacity(&self.segments)?.max(resolved_capacity(&self.release)?);
-            if [
-                state.resolved_segments.as_ref(),
-                storage.next.resolved_segments.as_ref(),
-            ]
-            .iter()
-            .any(|p| p.is_none_or(|p| p.capacity() < capacity))
-            {
-                return Err(Error::Capacity);
-            }
-        }
+        self.check_command_capacity(state, storage)?;
         check_order(state.position.at, state.ordinal, at, ordinal)?;
         let observed = self.value(state, at)?;
         let next = &mut storage.next;
@@ -362,6 +433,7 @@ impl Envelope {
                     || self.retrigger != Retrigger::Ignore
                 {
                     next.phase = Phase::On;
+                    next.release_time_constant = None;
                     next.start_value = if self.retrigger == Retrigger::Current {
                         observed.value
                     } else {
@@ -399,6 +471,7 @@ impl Envelope {
                     && observed.status != Status::Complete
                 {
                     next.phase = Phase::Release;
+                    next.release_time_constant = None;
                     next.start_value = observed.value;
                     next.segment_index = 0;
                     next.position.coordinate = Time::ZERO;
@@ -462,6 +535,27 @@ impl Envelope {
         }
         next.ordinal = Some(ordinal);
         state.clone_from(next);
+        Ok(())
+    }
+
+    fn check_command_capacity(
+        &self,
+        state: &EnvelopeState,
+        storage: &EnvelopeCommandStorage,
+    ) -> Result<(), Error> {
+        if self.captured() {
+            let capacity =
+                resolved_capacity(&self.segments)?.max(resolved_capacity(&self.release)?);
+            if [
+                state.resolved_segments.as_ref(),
+                storage.next.resolved_segments.as_ref(),
+            ]
+            .iter()
+            .any(|p| p.is_none_or(|p| p.capacity() < capacity))
+            {
+                return Err(Error::Capacity);
+            }
+        }
         Ok(())
     }
 
@@ -655,6 +749,7 @@ pub struct EnvelopeState {
     complete_coordinate: Option<Time>,
     segment_index: usize,
     resolved_segments: Option<Vec<Segment>>,
+    release_time_constant: Option<f64>,
 }
 
 impl Clone for EnvelopeState {
@@ -667,6 +762,7 @@ impl Clone for EnvelopeState {
             traversals: self.traversals,
             complete_coordinate: self.complete_coordinate,
             segment_index: self.segment_index,
+            release_time_constant: self.release_time_constant,
             resolved_segments: self.resolved_segments.as_ref().map(|parts| {
                 let mut result = Vec::with_capacity(parts.capacity());
                 result.extend_from_slice(parts);
@@ -683,6 +779,7 @@ impl Clone for EnvelopeState {
         self.traversals = source.traversals;
         self.complete_coordinate = source.complete_coordinate;
         self.segment_index = source.segment_index;
+        self.release_time_constant = source.release_time_constant;
         match (&mut self.resolved_segments, &source.resolved_segments) {
             (Some(target), Some(parts)) => target.clone_from(parts),
             (target, parts) => target.clone_from(parts),
@@ -716,6 +813,8 @@ pub(crate) mod snapshot {
         complete_coordinate: Option<Time>,
         segment_index: usize,
         resolved_segments: Option<Vec<Segment>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        release_time_constant: Option<f64>,
     }
 
     pub(crate) fn validate(body: &Envelope, state: &EnvelopeState) -> Result<(), Error> {
@@ -726,7 +825,23 @@ pub(crate) mod snapshot {
         } else {
             &body.segments
         };
-        let expected = if body.captured() {
+        let expected = if let Some(seconds) = state.release_time_constant {
+            if state.phase != Phase::Release
+                || parts.first().is_none_or(|part| part.approach.is_none())
+            {
+                return Err(Error::InvalidDefinition(
+                    "invalid captured release override",
+                ));
+            }
+            let mut resolved = Vec::with_capacity(resolved_capacity(parts)?);
+            resolve_segments_with_override_into(
+                parts,
+                state.start_value,
+                &mut resolved,
+                Some(seconds),
+            )?;
+            Some(resolved)
+        } else if body.captured() {
             Some(resolve_segments(parts, state.start_value)?)
         } else {
             None

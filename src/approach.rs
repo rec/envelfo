@@ -108,14 +108,29 @@ pub(crate) fn resolve_segments_into(
     initial: f64,
     result: &mut Vec<Segment>,
 ) -> Result<(), Error> {
+    resolve_segments_with_override_into(parts, initial, result, None)
+}
+
+pub(crate) fn resolve_segments_with_override_into(
+    parts: &[Segment],
+    initial: f64,
+    result: &mut Vec<Segment>,
+    release_time_constant: Option<f64>,
+) -> Result<(), Error> {
     if result.capacity() < resolved_capacity(parts)? {
         return Err(Error::Capacity);
     }
     result.clear();
     let mut entry = initial;
-    for part in parts {
+    for (index, part) in parts.iter().enumerate() {
         if let Some(approach) = &part.approach {
-            approach.resolve_into(entry, result)?;
+            if let Some(seconds) = release_time_constant.filter(|_| index == 0) {
+                let mut override_approach = approach.clone();
+                override_approach.time_constant = seconds;
+                override_approach.resolve_into(entry, result)?;
+            } else {
+                approach.resolve_into(entry, result)?;
+            }
             entry = approach.transition_to;
         } else {
             result.push(part.clone());
