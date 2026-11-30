@@ -3,7 +3,7 @@ revision = 3
 requires-python = ">=3.13"
 
 [options]
-exclude-newer = "2026-11-15T14:26:28.177808Z"
+exclude-newer = "2026-11-23T16:25:50.15681Z"
 exclude-newer-span = "P1W"
 
 [[package]]
@@ -426,8 +426,8 @@ wheels = [
 
 [[package]]
 name = "ufor"
-version = "0.2.0"
-source = { git = "https://github.com/rec/ufor?branch=main#6491c28807dd3d8b5dd81629d4f2fe08c59482fe" }
+version = "0.2.1"
+source = { git = "https://github.com/rec/ufor?branch=main#930505f6065d3ab37a33063f1fa0c617e1fe151f" }
 dependencies = [
     { name = "pydantic" },
     { name = "reccy" },
