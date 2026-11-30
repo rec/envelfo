@@ -212,6 +212,27 @@ including synth, FM, noise and sampler snapshots. Its audio snapshots store the
 shared state under `graphs`; the former per-source execution-state layout is not
 a backwards-compatible serialized snapshot format.
 
+### Stage-entry envelope controls
+
+`StageEntryEnvelope` in Python's `envelfo.stage_capture` and Rust's
+`engelfo::stage_capture` prepares finite forward amplitude stages at an output
+sample rate. The host supplies a raw part-control value in [0, 1] for each
+requested absolute entry frame. Settle the envelope through an event frame after
+making that frame's control changes visible. A late settle requests each crossed
+stage's original entry frame. A snapshot retains the captured interval and level
+endpoints, so later controls affect only stages entered after restore.
+
+Preparation converts authored seconds to exact frame magnitudes. At entry,
+duration uses an exact sum when all contributing controls are 0 or 1 and the
+sum fits the portable rational range. Otherwise, start from the base frame
+magnitude in binary64, multiply each depth by its control, and add each product
+in ascending control-name order. Take the ceiling once after summing. The Rust
+host binds names to indices during preparation and supplies depths in the same
+order. Zero-frame stages reach their target at entry and settle immediately.
+Note-off settles due transitions, evaluates the analytic outgoing level at the
+release frame, and uses that level to start release. Rust capture and observation
+use prepared definitions and a copyable state without heap operations.
+
 ## Rust library
 
 `engelfo` is the repository's single Rust library, with generator execution and

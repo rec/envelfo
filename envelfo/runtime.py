@@ -794,6 +794,8 @@ def resolved_envelope(
 
 
 def _captured(body: envelfo.Envelope) -> bool:
+    if body.stage_controls:
+        raise ValueError('Controlled envelope stages require StageEntryEnvelope')
     return any(
         isinstance(s, ExponentialApproach) for s in [*body.segments, *body.release]
     )

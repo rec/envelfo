@@ -24,6 +24,7 @@ pub mod sample_hold;
 pub mod signal;
 #[cfg(feature = "snapshots")]
 pub mod snapshot;
+pub mod stage_capture;
 pub mod stages;
 pub mod time;
 

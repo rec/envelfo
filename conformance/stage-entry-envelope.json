@@ -1,0 +1,64 @@
+{
+  "sample_rate": 48000,
+  "definition": {
+    "kind": "envelope",
+    "segments": [
+      {"duration": "1/24000 s", "to": 0.5, "progress_table": [0, 0.25, 1]},
+      {"duration": "0 s", "to": 0.5},
+      {"duration": "1/8000 s", "to": 1}
+    ],
+    "release": [{"duration": "1/12000 s", "to": 0}],
+    "stage_controls": [
+      {"phase": "on", "segment_index": 0, "duration_depths": {"slow": "1/24000 s"}, "target_depths": {"accent": 0.25}},
+      {"phase": "on", "segment_index": 1, "target_depths": {"accent": 0.25}},
+      {"phase": "release", "segment_index": 0, "duration_depths": {"tail": "1/24000 s"}}
+    ]
+  },
+  "controls": [
+    [10, "accent", 0.5],
+    [10, "slow", 0.5],
+    [11, "slow", 1],
+    [13, "accent", 1],
+    [14, "tail", 1],
+    [16, "tail", 0]
+  ],
+  "onset": 10,
+  "note_off": 15,
+  "capture_reads": [["accent", 10], ["slow", 10], ["accent", 13], ["tail", 15]],
+  "snapshot_frame": 12,
+  "observations": [
+    [10, 0, "running"],
+    [11, 0.10416666666666667, "running"],
+    [12, 0.3125, "running"],
+    [13, 0.75, "running"],
+    [14, 0.7916666666666666, "running"],
+    [15, 0.8333333333333334, "running"],
+    [16, 0.6944444444444444, "running"],
+    [20, 0.1388888888888889, "running"],
+    [21, 0, "complete"]
+  ],
+  "release_at_transition": [13, 0.75],
+  "rounding": [
+    {
+      "name": "fractional-exact-frame",
+      "base": "1/32000 s",
+      "depths": {"slow": "1/48000 s"},
+      "values": {"slow": 0.5},
+      "first_end": 2
+    },
+    {
+      "name": "fractional-just-over-frame",
+      "base": "1/32000 s",
+      "depths": {"slow": "1/48000 s"},
+      "values": {"slow": 0.500000000000001},
+      "first_end": 3
+    },
+    {
+      "name": "exact-endpoints-cancel",
+      "base": "1/48000 s",
+      "depths": {"accent": "-7/480000 s", "slow": "-3/480000 s"},
+      "values": {"accent": 1, "slow": 1},
+      "first_end": null
+    }
+  ]
+}

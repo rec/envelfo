@@ -990,25 +990,28 @@ pub(crate) fn curve_at(initial: f64, segments: &[Segment], mut at: Time) -> Resu
             return Ok(value);
         };
         if at < duration {
-            let progress = at.checked_div(duration)?.as_f64();
-            let curve = segment.curve;
-            let progress = if progress == 0.0 || progress == 1.0 {
-                progress
-            } else if let Some(table) = &segment.progress_table {
-                table.interpolate(progress)
-            } else if curve == 0.0 {
-                progress
-            } else if curve > 0.0 {
-                (curve * (progress - 1.0)).exp() * (-curve * progress).exp_m1() / (-curve).exp_m1()
-            } else {
-                (curve * progress).exp_m1() / curve.exp_m1()
-            };
+            let progress = segment_progress(segment, at.checked_div(duration)?.as_f64());
             return Ok(value + (segment.to - value) * progress);
         }
         at = at.checked_sub(duration)?;
         value = segment.to;
     }
     Ok(value)
+}
+
+pub(crate) fn segment_progress(segment: &Segment, progress: f64) -> f64 {
+    let curve = segment.curve;
+    if progress == 0.0 || progress == 1.0 {
+        progress
+    } else if let Some(table) = &segment.progress_table {
+        table.interpolate(progress)
+    } else if curve == 0.0 {
+        progress
+    } else if curve > 0.0 {
+        (curve * (progress - 1.0)).exp() * (-curve * progress).exp_m1() / (-curve).exp_m1()
+    } else {
+        (curve * progress).exp_m1() / curve.exp_m1()
+    }
 }
 
 pub(crate) fn segment_value(
