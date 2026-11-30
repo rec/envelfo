@@ -238,6 +238,7 @@ def advance_patch(
             _child(definition, name),
             child_state,
             _clock(definition, at, tempo_map, name),
+            tempo_map=tempo_map,
         )
         signals[name] = value.value * value.weight
     values, retained, edges = observe_signals(
@@ -394,6 +395,8 @@ def _clock(
         return seconds
     if tempo_map is None:
         raise ValueError('Beat-clock Patch requires a host tempo map')
+    if isinstance(body, envelfo.LFO) and body.stopped_rate_hz is not None:
+        return seconds
     return (
         tempo_map.beat_at(seconds)
         if body.position_driver == 'transport'

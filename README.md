@@ -158,6 +158,12 @@ accepted map after restoring `PatchState.model_validate_json(...)`; snapshots
 contain child state, retained values, counters, random streams, queued deliveries,
 and the previous observation time, not an independently acquired clock.
 
+A transport LFO with `stopped_rate_hz` uses the host beat while playback runs.
+While stopped, it advances its own phase for the stopped time since voice
+onset. For scalar observation, initialize and observe it in host seconds and
+pass the `TempoMap` to `envelfo_at`. Prepared Patch observation forwards the
+same map and retains each child's physical onset across snapshot restore.
+
 Connections execute in declaration order at a shared time. Division is first
 aligned with explicit offset; chance draws only on eligible events and not for
 probabilities zero or one. The host supplies the instance name and unsigned

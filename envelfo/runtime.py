@@ -136,8 +136,13 @@ def initial_envelfo(
 
 
 def envelfo_at(
-    definition: envelfo.EnveLFO, state: envelfo.EnvelfoState, at: Fraction
+    definition: envelfo.EnveLFO,
+    state: envelfo.EnvelfoState,
+    at: Fraction,
+    *,
+    tempo_map: control.TempoMap | None = None,
 ) -> envelfo.EnvelfoValue:
+    """Observe a value with host seconds for transport LFOs with a fallback rate."""
     if isinstance(definition, envelfo.Envelope) and _captured(definition):
         return envelfo_at(resolved_envelope(definition, state), state, at)
     if isinstance(definition, envelfo.SampleHold) and isinstance(
@@ -154,12 +159,24 @@ def envelfo_at(
         position = state.runtime.position
         if definition.position_driver == envelfo.PositionDriver.transport:
             assert isinstance(definition.rate, Fraction)
+            stopped_rate = definition.stopped_rate_hz
+            if stopped_rate is None:
+                turns = definition.rate * at
+            else:
+                if tempo_map is None:
+                    raise ValueError('Transport LFO fallback requires a host tempo map')
+                control.elapsed(at, position.at)
+                turns = (
+                    definition.rate * tempo_map.beat_at(at)
+                    if tempo_map.running_at(at)
+                    else stopped_rate * tempo_map.stopped_duration(position.at, at)
+                )
             return envelfo.EnvelfoValue(
                 value=definition.center
                 + definition.depth
                 * oscillator.shape_value(
                     definition.shape,
-                    (definition.phase + definition.rate * at) % 1,
+                    (definition.phase + turns) % 1,
                     definition.duty_cycle,
                 ),
                 weight=1.0,
