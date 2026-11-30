@@ -1,6 +1,6 @@
-use engelfo::Error;
-use engelfo::lfo::{AudioLFO, Clock, Command, Driver, LFO, Reset, Shape};
+use engelfo::lfo::{AudioLFO, Clock, Command, Driver, LFO, Reset, Shape, Value};
 use engelfo::time::Time;
+use engelfo::{Error, Status};
 
 #[path = "support/allocations.rs"]
 mod allocations;
@@ -14,9 +14,18 @@ fn audio_lfo_samples_before_integration_and_restores_during_fade() {
     definition.center = 0.25;
     definition.depth = 0.75;
     let mut voice = AudioLFO::new(&definition, 8, None).unwrap();
-    assert_eq!(voice.step(1.5, 0.75), Ok(0.0));
-    assert_eq!(voice.step(0.5, 0.75), Ok(0.0));
-    assert_eq!(voice.step(0.0, 0.5), Ok(0.1875));
+    let delayed = voice.step(1.5, 0.75).unwrap();
+    assert_eq!(delayed.value, 0.25);
+    assert_eq!(delayed.weight, 0.0);
+    assert_eq!(voice.step(0.5, 0.75).unwrap().weight, 0.0);
+    assert_eq!(
+        voice.step(0.0, 0.5),
+        Ok(Value {
+            value: 0.75,
+            weight: 0.25,
+            status: Status::Running,
+        })
+    );
     let saved = voice.snapshot();
     #[cfg(feature = "snapshots")]
     let saved = serde_json::from_str(&serde_json::to_string(&saved).unwrap()).unwrap();
@@ -28,9 +37,28 @@ fn audio_lfo_samples_before_integration_and_restores_during_fade() {
     let sample = restored.step(0.0, 0.25);
     let operations = ALLOCATIONS.replace(None).unwrap();
     assert_eq!(operations, 0);
-    assert_eq!(sample, Ok(0.25));
-    assert_eq!(sample, voice.step(0.0, 0.25));
+    let sample = sample.unwrap();
+    assert_eq!(sample.value, 0.5);
+    assert_eq!(sample.weight, 0.5);
+    assert_eq!(sample, voice.step(0.0, 0.25).unwrap());
     assert_eq!(restored.snapshot(), voice.snapshot());
+}
+
+#[test]
+fn audio_lfo_reset_reuses_a_restored_voice_from_authored_phase_without_allocating() {
+    let mut definition = LFO::new(Time::ONE).unwrap();
+    definition.phase = Time::new(1, 4).unwrap();
+    definition.delay = Time::new(1, 8).unwrap();
+    let mut fresh = AudioLFO::new(&definition, 8, None).unwrap();
+    let mut advanced = fresh.clone();
+    advanced.step(2.0, 1.0).unwrap();
+    let mut restored = AudioLFO::new(&definition, 8, Some(advanced.snapshot())).unwrap();
+    ALLOCATIONS.set(Some(0));
+    restored.reset();
+    let operations = ALLOCATIONS.replace(None).unwrap();
+    assert_eq!(operations, 0);
+    assert_eq!(restored.snapshot(), fresh.snapshot());
+    assert_eq!(restored.step(0.0, 1.0), fresh.step(0.0, 1.0));
 }
 
 #[test]

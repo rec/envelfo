@@ -50,8 +50,8 @@ class AudioLFO:
     def snapshot(self) -> AudioLFOState:
         return AudioLFOState(phase=self._phase, age_frames=self._age_frames)
 
-    def step(self, rate_hz: float, depth: float) -> float:
-        """Return the weighted signal at this frame, then advance one frame."""
+    def step(self, rate_hz: float, depth: float) -> tuple[float, float]:
+        """Return the signal and activation weight, then advance one frame."""
         if not isfinite(rate_hz) or rate_hz < 0:
             raise ValueError('audio LFO rate must be finite and nonnegative')
         if not 0 <= depth <= self._maximum_depth:
@@ -74,4 +74,4 @@ class AudioLFO:
             weight = min(1.0, elapsed / self._fade)
         self._phase = (phase + (rate_hz % self._sample_rate) / self._sample_rate) % 1.0
         self._age_frames += 1
-        return (self._center + depth * shape) * weight
+        return self._center + depth * shape, weight

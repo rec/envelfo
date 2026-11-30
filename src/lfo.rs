@@ -343,6 +343,7 @@ pub struct AudioLFOState {
 #[derive(Clone, Debug)]
 pub struct AudioLFO {
     state: AudioLFOState,
+    initial: AudioLFOState,
     sample_rate: f64,
     shape: Shape,
     duty: f64,
@@ -367,15 +368,17 @@ impl AudioLFO {
         if sample_rate == 0 {
             return Err(Error::InvalidDefinition("sample rate must be positive"));
         }
-        let state = state.unwrap_or(AudioLFOState {
+        let initial = AudioLFOState {
             phase: definition.phase.as_f64().min(1.0_f64.next_down()),
             age_frames: 0,
-        });
+        };
+        let state = state.unwrap_or(initial);
         if !(0.0..1.0).contains(&state.phase) {
             return Err(Error::InvalidDefinition("invalid audio LFO phase"));
         }
         Ok(Self {
             state,
+            initial,
             sample_rate: f64::from(sample_rate),
             shape: definition.shape,
             duty: definition.duty.as_f64(),
@@ -390,9 +393,14 @@ impl AudioLFO {
         self.state
     }
 
-    /// Return the weighted signal at this frame, then advance phase and age
-    /// by one frame. Uses no heap storage. Errors leave state untouched.
-    pub fn step(&mut self, rate_hz: f64, depth: f64) -> Result<f64, Error> {
+    /// Reuse this voice from its authored phase and zero age without allocation.
+    pub fn reset(&mut self) {
+        self.state = self.initial;
+    }
+
+    /// Return the current signal and its separate activation weight, then advance
+    /// phase and age by one frame. Uses no heap storage. Errors leave state untouched.
+    pub fn step(&mut self, rate_hz: f64, depth: f64) -> Result<Value, Error> {
         if !rate_hz.is_finite() || rate_hz < 0.0 {
             return Err(Error::InvalidDefinition(
                 "audio LFO rate must be finite and nonnegative",
@@ -428,6 +436,10 @@ impl AudioLFO {
             phase: (phase + (rate_hz % self.sample_rate) / self.sample_rate) % 1.0,
             age_frames: next_age,
         };
-        Ok((self.center + depth * shape) * weight)
+        Ok(Value {
+            value: self.center + depth * shape,
+            weight,
+            status: Status::Running,
+        })
     }
 }

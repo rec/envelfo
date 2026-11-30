@@ -389,14 +389,16 @@ The host selects these voices and supplies a positive integer sample rate.
 
 Call `step(rate_hz, depth)` once per frame with the effective parameters for
 that frame, including the resolved authored value for an untargeted parameter.
-It samples the current phase, applies depth around the center, weights the
-result by delay and fade, and integrates rate for the following frame. Zero
+It samples the current phase with the requested center and depth and returns
+the signal and delay/fade weight separately. Python returns `(value, weight)`
+and Rust returns `lfo::Value`. Rate is integrated for the following frame. Zero
 rate holds phase while activation age advances. Depth must lie between zero
 and `1 - abs(center)`.
 
 Save `snapshot()` with the same definition, sample rate and host control state.
 Restore by passing that snapshot at construction. Rust provides Serde support
-under the `snapshots` feature. The Rust step uses no heap storage. Python
+under the `snapshots` feature. Rust `reset()` reuses a voice from its authored
+phase and zero age. Both Rust operations use no heap storage. Python
 reuses the voice object and performs ordinary Python numeric operations.
 
 ## Optional MIDI control output
