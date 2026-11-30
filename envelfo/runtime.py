@@ -931,7 +931,7 @@ def _segment_value(
             return (
                 value
                 + (part.to - value)
-                * envelope.curve_progress(float(elapsed / part.duration), part.curve),
+                * envelope.segment_progress(float(elapsed / part.duration), part),
                 'running',
                 offset,
             )

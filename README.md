@@ -46,6 +46,13 @@ cursor. In TOML, an empty segment table represents the same wait.
 Normalized seek/shift, markers and looping are unavailable on indefinite
 Envelopes. Stages use these Envelopes in place of the removed Hold generator.
 
+Python `runtime.envelfo_at` observes sampled finite segments through uFor's
+`envelope.segment_progress`. Finite phases use it through `envelope.curve_at`,
+and phases with indefinite holds use it directly. A note-off observes the
+curve at the exact event time. The release table then scales from that
+captured level. `runtime.resolved_envelope` preserves sampled segments when a
+host reads a phase from restored continuation state.
+
 Independent Python and Rust control libraries for envelopes, LFOs, Stages,
 composition and events.
 

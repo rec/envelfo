@@ -13,6 +13,7 @@ from envelfo.runtime import (
     envelfo_event,
     envelope_complete_at,
     initial_envelfo,
+    resolved_envelope,
 )
 
 
@@ -135,3 +136,36 @@ def test_note_off_captures_attack_and_bypasses_onset_delay() -> None:
         )
         assert envelfo_at(body, released, at).value == pytest.approx(value)
         assert envelfo_at(body, released, at + Fraction(1, 10)).status == 'complete'
+
+
+def test_captured_exponential_retains_following_sampled_segment_after_restore() -> None:
+    approach = ExponentialApproach(
+        asymptote=0.0,
+        time_constant=0.5,
+        threshold=0.5,
+        transition_to=0.25,
+        transition_seconds=0.125,
+    )
+    tail = Segment(duration=Fraction(1), to=0, progress_table=[0, 0.25, 1])
+    body = Envelope(
+        initial=1.0,
+        segments=[Segment(duration=Fraction(1), to=1)],
+        release=[approach, tail],
+    )
+    active = envelfo_event(
+        body,
+        initial_envelfo(body, Fraction(0)),
+        EnvelfoEvent(at=Fraction(0), ordinal=0, action='note_on'),
+    )
+    released = envelfo_event(
+        body, active, EnvelfoEvent(at=Fraction(1, 4), ordinal=0, action='note_off')
+    )
+    restored = EnvelfoState.model_validate_json(released.model_dump_json())
+    completed = envelope_complete_at(body, restored)
+    assert completed is not None
+    assert resolved_envelope(body, restored).release[-1] == tail
+    assert envelfo_at(body, restored, completed - 1).value == 0.25
+    assert envelfo_at(
+        body, restored, completed - Fraction(1, 2)
+    ).value == pytest.approx(0.1875, rel=0, abs=1e-15)
+    assert envelfo_at(body, restored, completed).value == 0

@@ -144,6 +144,48 @@ def test_curved_release_reaches_exact_zero() -> None:
     assert runtime.envelfo_at(definition, state, Fraction(1)).value == 0
 
 
+@pytest.mark.parametrize('indefinite', [False, True])
+def test_sampled_release_captures_shaped_attack_at_exact_event_after_restore(
+    indefinite: bool,
+) -> None:
+    attack: list[segments.Segment | segments.IndefiniteSegment] = [
+        segments.Segment(duration=Fraction(1), to=1, progress_table=[0, 0.25, 1])
+    ]
+    if indefinite:
+        attack.append(segments.IndefiniteSegment())
+    definition = Envelope(
+        segments=list(attack),
+        release=[
+            segments.Segment(duration=Fraction(1), to=0, progress_table=[0, 0.75, 1])
+        ],
+    )
+    onset = Fraction(5, 16)
+    active = runtime.envelfo_event(
+        definition,
+        runtime.initial_envelfo(definition, onset),
+        envelfo.EnvelfoEvent(at=onset, ordinal=0, action='note_on'),
+    )
+    assert runtime.envelfo_at(definition, active, onset + Fraction(1, 4)).value == 0.125
+    gate = onset + Fraction(3, 8)
+    restored = envelfo.EnvelfoState.model_validate_json(active.model_dump_json())
+    released = runtime.envelfo_event(
+        definition,
+        restored,
+        envelfo.EnvelfoEvent(at=gate, ordinal=0, action='note_off'),
+    )
+    replay = envelfo.EnvelfoState.model_validate_json(released.model_dump_json())
+    for elapsed, level in (
+        (Fraction(0), 0.1875),
+        (Fraction(1, 4), 0.1171875),
+        (Fraction(1, 2), 0.046875),
+        (Fraction(1), 0.0),
+    ):
+        actual = runtime.envelfo_at(definition, released, gate + elapsed)
+        assert actual.value == level
+        assert runtime.envelfo_at(definition, replay, gate + elapsed) == actual
+    assert runtime.envelope_complete_at(definition, replay) == gate + 1
+
+
 def test_independent_instances_and_replay_for_seeking() -> None:
     definition = ENVELOPES[
         'release interrupts attack and consumes its full duration'
