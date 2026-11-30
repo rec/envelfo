@@ -31,8 +31,7 @@ Normalized seek/shift, markers and looping are unavailable on indefinite
 Envelopes. Stages use these Envelopes in place of the removed Hold generator.
 
 Independent Python and Rust control libraries for envelopes, LFOs, Stages,
-composition and events. The extraction audit and host boundaries are documented
-in [doc/extraction-audit.md](doc/extraction-audit.md).
+composition and events.
 
 uFor owns the portable definitions. enveLFO owns their execution. The Python
 library requires neither NumPy nor an audio engine. The Rust core now
@@ -366,9 +365,8 @@ bridge to observe newly triggered expression before note-on.
 
 ## Verification
 
-The [Rust performance audit](doc/performance.md) records repeatable allocation
-and timing benchmarks, measured optimizations, and their limits. Run
-`cargo bench -p engelfo --bench patch --locked` to repeat the measurements.
+See [Rust Patch benchmarks](doc/performance.md) for the benchmark command and
+how to read the results.
 
 Run `uv run pytest` for the reference tests and the language-neutral cases in
 `conformance/envelfo-runtime.json`, `conformance/envelfo-patch.json` and
@@ -377,10 +375,9 @@ preserve exact event ordering and
 random words, with explicit tolerances for floating-point signal values.
 Linux, Windows, and macOS checks are release gates, not per-commit jobs.
 The release workflow checks Python 3.13/3.15, repeats the tests against a built
-wheel outside the source tree without NumPy or enge, and tests/packages Rust
+wheel outside the source tree without NumPy or enge, and tests Rust
 independently in debug and release builds, with JSON snapshots disabled and
-enabled. See the audit for reproduction steps
-and explicit exclusions. No release is created or published by these checks.
+enabled. See the [release workflow](.github/workflows/test.yml) for the commands.
 
 ## Optional MIDI control output
 
