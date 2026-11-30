@@ -404,6 +404,7 @@ fn envelope(body: &Value) -> Envelope {
             .map(|v| {
                 v.iter()
                     .map(|s| Segment {
+                        progress_table: None,
                         approach: None,
                         duration: s["duration"]
                             .as_str()

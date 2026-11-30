@@ -70,6 +70,7 @@ impl ExponentialApproach {
                 ),
                 to: self.threshold,
                 curve,
+                progress_table: None,
                 approach: None,
             });
             start = self.threshold;
@@ -84,6 +85,7 @@ impl ExponentialApproach {
             duration: Some(seconds(transition)?.checked_mul(self.clock_units_per_second)?),
             to: self.transition_to,
             curve: 0.0,
+            progress_table: None,
             approach: None,
         });
         Ok(())

@@ -164,6 +164,7 @@ fn arpeg() -> Patch {
     let mut envelope = Envelope::new(
         0.0,
         vec![Segment {
+            progress_table: None,
             approach: None,
             duration: Some(Time::new(1, 4).unwrap()),
             to: 1.0,

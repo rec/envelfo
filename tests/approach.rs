@@ -43,6 +43,7 @@ fn captured_release_matches_shared_vectors() {
                 duration: Some(Time::ONE),
                 to: initial,
                 curve: 0.0,
+                progress_table: None,
                 approach: None,
             }],
         )
@@ -51,6 +52,7 @@ fn captured_release_matches_shared_vectors() {
             duration: Some(Time::ZERO),
             to: 0.0,
             curve: 0.0,
+            progress_table: None,
             approach: Some(approach.clone()),
         }];
         let mut state = body.initial(Time::ZERO).unwrap();
@@ -130,6 +132,7 @@ fn prepared_commands_preserve_capture_clones_and_transactionality_without_heap_o
             duration: Some(Time::ZERO),
             to: 1.0,
             curve: 0.0,
+            progress_table: None,
             approach: None,
         }],
     )
@@ -138,6 +141,7 @@ fn prepared_commands_preserve_capture_clones_and_transactionality_without_heap_o
         duration: Some(Time::ZERO),
         to: 0.0,
         curve: 0.0,
+        progress_table: None,
         approach: Some(ExponentialApproach {
             clock_units_per_second: Time::ONE,
             asymptote: 0.0,

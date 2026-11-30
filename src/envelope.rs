@@ -1,5 +1,7 @@
 //! Normalized envelope definitions and exact attack/release playback.
 
+use std::sync::Arc;
+
 use crate::approach::{
     ExponentialApproach, resolve_segments, resolve_segments_into,
     resolve_segments_with_override_into, resolved_capacity,
@@ -9,6 +11,75 @@ use crate::playback::{Position, check_order};
 use crate::time::Time;
 use crate::{Error, Status};
 
+/// Immutable, evenly spaced knots for normalized finite-segment progress.
+#[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "snapshots", derive(serde::Serialize))]
+#[cfg_attr(feature = "snapshots", serde(transparent))]
+pub struct ProgressTable(Arc<[f64]>);
+
+impl ProgressTable {
+    const MAX_POINTS: usize = 128;
+
+    pub fn new(points: &[f64]) -> Result<Self, Error> {
+        if !(2..=Self::MAX_POINTS).contains(&points.len())
+            || points.first() != Some(&0.0)
+            || points.last() != Some(&1.0)
+            || points.iter().any(|point| !(0.0..=1.0).contains(point))
+            || points.windows(2).any(|pair| pair[0] > pair[1])
+        {
+            return Err(Error::InvalidDefinition(
+                "invalid sampled envelope progress",
+            ));
+        }
+        Ok(Self(Arc::from(points)))
+    }
+
+    fn interpolate(&self, progress: f64) -> f64 {
+        let last = self.0.len() - 1;
+        let position = progress * last as f64;
+        let index = (position as usize).min(last - 1);
+        let start = self.0[index];
+        start + (self.0[index + 1] - start) * (position - index as f64)
+    }
+}
+
+#[cfg(feature = "snapshots")]
+impl<'de> serde::Deserialize<'de> for ProgressTable {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct TableVisitor;
+
+        impl<'de> serde::de::Visitor<'de> for TableVisitor {
+            type Value = ProgressTable;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                write!(
+                    formatter,
+                    "2 to {} normalized progress knots",
+                    ProgressTable::MAX_POINTS
+                )
+            }
+
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(
+                self,
+                mut seq: A,
+            ) -> Result<Self::Value, A::Error> {
+                let mut points = [0.0; ProgressTable::MAX_POINTS];
+                let mut count = 0;
+                while let Some(value) = seq.next_element()? {
+                    let slot = points
+                        .get_mut(count)
+                        .ok_or_else(|| serde::de::Error::invalid_length(count + 1, &self))?;
+                    *slot = value;
+                    count += 1;
+                }
+                ProgressTable::new(&points[..count]).map_err(serde::de::Error::custom)
+            }
+        }
+
+        deserializer.deserialize_seq(TableVisitor)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "snapshots", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "snapshots", serde(deny_unknown_fields))]
@@ -17,6 +88,12 @@ pub struct Segment {
     pub duration: Option<Time>,
     pub to: f64,
     pub curve: f64,
+    /// Sampled progress for a finite segment with a zero exponential curve.
+    #[cfg_attr(
+        feature = "snapshots",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub progress_table: Option<ProgressTable>,
     /// A captured stage; fixed fields must be zero-duration, terminal level, linear.
     #[cfg_attr(
         feature = "snapshots",
@@ -114,6 +191,8 @@ impl Envelope {
                     || !valid_level(s.to)
                     || !s.curve.is_finite()
                     || s.duration.is_none() && s.curve != 0.0
+                    || s.progress_table.is_some()
+                        && (s.duration.is_none() || s.curve != 0.0 || s.approach.is_some())
             })
         {
             return Err(Error::InvalidDefinition(
@@ -913,7 +992,11 @@ pub(crate) fn curve_at(initial: f64, segments: &[Segment], mut at: Time) -> Resu
         if at < duration {
             let progress = at.checked_div(duration)?.as_f64();
             let curve = segment.curve;
-            let progress = if progress == 0.0 || progress == 1.0 || curve == 0.0 {
+            let progress = if progress == 0.0 || progress == 1.0 {
+                progress
+            } else if let Some(table) = &segment.progress_table {
+                table.interpolate(progress)
+            } else if curve == 0.0 {
                 progress
             } else if curve > 0.0 {
                 (curve * (progress - 1.0)).exp() * (-curve * progress).exp_m1() / (-curve).exp_m1()

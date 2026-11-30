@@ -23,6 +23,7 @@ fn captured_patch() -> Patch {
             duration: Some(Time::ZERO),
             to: 1.0,
             curve: 0.0,
+            progress_table: None,
             approach: Some(ExponentialApproach {
                 clock_units_per_second: Time::ONE,
                 asymptote: 1.0,
@@ -1408,6 +1409,7 @@ fn staged_patch() -> Patch {
                     Envelope::new(
                         0.0,
                         vec![Segment {
+                            progress_table: None,
                             approach: None,
                             duration: Some(t(1, 2)),
                             to: 1.0,
@@ -1423,6 +1425,7 @@ fn staged_patch() -> Patch {
                     Envelope::new(
                         0.0,
                         vec![Segment {
+                            progress_table: None,
                             approach: None,
                             duration: None,
                             to: 0.0,
@@ -1448,6 +1451,7 @@ fn staged_patch() -> Patch {
                     Envelope::new(
                         0.0,
                         vec![Segment {
+                            progress_table: None,
                             approach: None,
                             duration: None,
                             to: 0.0,
@@ -1463,6 +1467,7 @@ fn staged_patch() -> Patch {
                     Envelope::new(
                         1.0,
                         vec![Segment {
+                            progress_table: None,
                             approach: None,
                             duration: Some(t(1, 10)),
                             to: 1.0,
@@ -1510,6 +1515,7 @@ fn attack() -> Envelope {
     let mut envelope = Envelope::new(
         0.0,
         vec![Segment {
+            progress_table: None,
             approach: None,
             duration: Some(t(1, 2)),
             to: 1.0,

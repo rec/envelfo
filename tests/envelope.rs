@@ -1,6 +1,6 @@
 use engelfo::approach::ExponentialApproach;
 use engelfo::envelope::{
-    Envelope, EnvelopeCommand, Initial, Marker, Playback, Retrigger, Segment, Start,
+    Envelope, EnvelopeCommand, Initial, Marker, Playback, ProgressTable, Retrigger, Segment, Start,
 };
 use engelfo::lfo::{Command, Direction};
 use engelfo::time::Time;
@@ -15,6 +15,7 @@ fn prepared_choke_captures_shortens_and_preserves_the_terminal_fade() {
     let mut body = Envelope::new(1.0, vec![segment(Time::ONE, 1.0)]).unwrap();
     body.release = vec![
         Segment {
+            progress_table: None,
             approach: Some(ExponentialApproach {
                 clock_units_per_second: Time::ONE,
                 asymptote: 0.0,
@@ -27,7 +28,10 @@ fn prepared_choke_captures_shortens_and_preserves_the_terminal_fade() {
             }),
             ..segment(Time::ZERO, 0.25)
         },
-        segment(t(1, 8), 0.0),
+        Segment {
+            progress_table: Some(ProgressTable::new(&[0.0, 0.25, 1.0]).unwrap()),
+            ..segment(t(1, 8), 0.0)
+        },
     ];
     let mut state = body.initial(Time::ZERO).unwrap();
     body.command(&mut state, Time::ZERO, 0, EnvelopeCommand::Start)
@@ -90,11 +94,104 @@ fn prepared_choke_captures_shortens_and_preserves_the_terminal_fade() {
     assert_eq!(body.complete_at(&state).unwrap(), Some(shortened));
     let appended = shortened.checked_sub(t(1, 8)).unwrap();
     assert_eq!(body.value(&state, appended).unwrap().value, 0.25);
+    let midpoint = appended.checked_add(t(1, 16)).unwrap();
+    assert_eq!(body.value(&state, midpoint).unwrap().value, 0.1875);
     assert_eq!(body.value(&state, shortened).unwrap().value, 0.0);
     let finished = shortened.checked_add(Time::ONE).unwrap();
     body.choke_release_with_storage(&mut state, &mut storage, finished, 0, 0.0)
         .unwrap();
     assert_eq!(body.complete_at(&state).unwrap(), Some(shortened));
+}
+
+#[test]
+fn sampled_progress_reverses_and_captures_release_from_the_current_level() {
+    let mut body = ramp();
+    body.segments[0].progress_table = Some(ProgressTable::new(&[0.0, 0.25, 1.0]).unwrap());
+    body.release = vec![Segment {
+        progress_table: Some(ProgressTable::new(&[0.0, 0.75, 1.0]).unwrap()),
+        ..segment(Time::ONE, 0.0)
+    }];
+    let mut state = body.initial(Time::ZERO).unwrap();
+    body.command(&mut state, Time::ZERO, 0, EnvelopeCommand::Start)
+        .unwrap();
+    assert_eq!(body.value(&state, t(1, 4)).unwrap().value, 0.125);
+    body.command(
+        &mut state,
+        t(5, 8),
+        0,
+        EnvelopeCommand::Playback(Command::Reverse),
+    )
+    .unwrap();
+    assert_eq!(body.value(&state, t(5, 8)).unwrap().value, 0.4375);
+    let gate = t(7, 8);
+    body.command(
+        &mut state,
+        gate,
+        0,
+        EnvelopeCommand::Playback(Command::NoteOff),
+    )
+    .unwrap();
+    // Release retains the playback direction and starts at progress zero.
+    assert_eq!(
+        body.value(&state, gate.checked_add(t(1, 4)).unwrap())
+            .unwrap()
+            .value,
+        0.1875
+    );
+    body.command(
+        &mut state,
+        gate,
+        1,
+        EnvelopeCommand::Playback(Command::Reverse),
+    )
+    .unwrap();
+    for (elapsed, expected) in [
+        (Time::ZERO, 0.1875),
+        (t(1, 4), 0.1171875),
+        (t(1, 2), 0.046875),
+        (Time::ONE, 0.0),
+    ] {
+        assert_eq!(
+            body.value(&state, gate.checked_add(elapsed).unwrap())
+                .unwrap()
+                .value,
+            expected
+        );
+    }
+}
+
+#[test]
+fn sampled_progress_requires_normalized_knots_and_finite_uncurved_stages() {
+    for points in [
+        &[0.0][..],
+        &[0.1, 1.0],
+        &[0.0, 0.9],
+        &[0.0, 0.75, 0.25, 1.0],
+        &[0.0, f64::NAN, 1.0],
+        &[0.0, 1.1, 1.0],
+    ] {
+        assert!(ProgressTable::new(points).is_err());
+    }
+    let mut points = [0.0; 129];
+    points[128] = 1.0;
+    assert!(ProgressTable::new(&points).is_err());
+    points[127] = 1.0;
+    assert!(ProgressTable::new(&points[..128]).is_ok());
+    let progress_table = ProgressTable::new(&[0.0, 0.25, 1.0]).unwrap();
+    for (duration, curve) in [(None, 0.0), (Some(Time::ONE), 1.0)] {
+        assert!(
+            Envelope::new(
+                0.0,
+                vec![Segment {
+                    duration,
+                    curve,
+                    progress_table: Some(progress_table.clone()),
+                    ..segment(Time::ONE, 1.0)
+                }]
+            )
+            .is_err()
+        );
+    }
 }
 
 #[test]
@@ -168,6 +265,7 @@ fn zero_length_segments_apply_immediately_and_curves_stay_finite() {
             vec![
                 segment(Time::ZERO, 0.25),
                 Segment {
+                    progress_table: None,
                     approach: None,
                     duration: Some(Time::ONE),
                     to: 1.0,
@@ -374,6 +472,7 @@ fn ramp() -> Envelope {
 }
 fn segment(duration: Time, to: f64) -> Segment {
     Segment {
+        progress_table: None,
         approach: None,
         duration: Some(duration),
         to,

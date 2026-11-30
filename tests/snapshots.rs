@@ -1,6 +1,6 @@
 #![cfg(feature = "snapshots")]
 
-use engelfo::envelope::{Envelope, EnvelopeCommand, Marker, Playback, Segment};
+use engelfo::envelope::{Envelope, EnvelopeCommand, Marker, Playback, ProgressTable, Segment};
 use engelfo::lfo::{Command, LFO};
 use engelfo::patch::{
     Child, Connection, ConnectionAction, Node, Output, Patch, Port, Seconds, StreamKeys,
@@ -50,6 +50,33 @@ fn lfo_continuation_preserves_large_times_ordinals_and_playback_commands() {
         definition.value(&restored, next.checked_add(Time::ONE).unwrap()),
         body.value(&state, next.checked_add(Time::ONE).unwrap())
     );
+}
+
+#[test]
+fn sampled_progress_uses_bounded_snapshot_arrays_and_omits_plain_tables() {
+    let plain = segment(Some(Time::ONE), 1.0);
+    let old_wire = serde_json::to_value(&plain).unwrap();
+    assert!(old_wire.get("progress_table").is_none());
+    assert_eq!(serde_json::from_value::<Segment>(old_wire).unwrap(), plain);
+
+    let sampled = Segment {
+        progress_table: Some(ProgressTable::new(&[0.0, 0.25, 1.0]).unwrap()),
+        ..plain
+    };
+    let wire = serde_json::to_value(&sampled).unwrap();
+    assert_eq!(wire["progress_table"], json!([0.0, 0.25, 1.0]));
+    assert_eq!(
+        serde_json::from_value::<Segment>(wire.clone()).unwrap(),
+        sampled
+    );
+
+    let mut excess = vec![0.0; 129];
+    excess[128] = 1.0;
+    for invalid in [json!([0.0, 0.5, 0.25, 1.0]), json!(excess)] {
+        let mut wire = wire.clone();
+        wire["progress_table"] = invalid;
+        assert!(serde_json::from_value::<Segment>(wire).is_err());
+    }
 }
 
 #[test]
@@ -458,6 +485,7 @@ fn t(numerator: i64, denominator: i64) -> Time {
 
 fn segment(duration: Option<Time>, to: f64) -> Segment {
     Segment {
+        progress_table: None,
         approach: None,
         duration,
         to,
