@@ -1,6 +1,37 @@
 use engelfo::Error;
-use engelfo::lfo::{Clock, Command, Driver, LFO, Reset, Shape};
+use engelfo::lfo::{AudioLFO, Clock, Command, Driver, LFO, Reset, Shape};
 use engelfo::time::Time;
+
+#[path = "support/allocations.rs"]
+mod allocations;
+use allocations::ALLOCATIONS;
+
+#[test]
+fn audio_lfo_samples_before_integration_and_restores_during_fade() {
+    let mut definition = LFO::new(Time::ONE).unwrap();
+    definition.delay = Time::new(1, 8).unwrap();
+    definition.fade = Time::new(1, 2).unwrap();
+    definition.center = 0.25;
+    definition.depth = 0.75;
+    let mut voice = AudioLFO::new(&definition, 8, None).unwrap();
+    assert_eq!(voice.step(1.5, 0.75), Ok(0.0));
+    assert_eq!(voice.step(0.5, 0.75), Ok(0.0));
+    assert_eq!(voice.step(0.0, 0.5), Ok(0.1875));
+    let saved = voice.snapshot();
+    #[cfg(feature = "snapshots")]
+    let saved = serde_json::from_str(&serde_json::to_string(&saved).unwrap()).unwrap();
+    let mut restored = AudioLFO::new(&definition, 8, Some(saved)).unwrap();
+    assert!(restored.step(f64::NAN, 0.5).is_err());
+    assert!(restored.step(0.0, 0.8).is_err());
+    assert_eq!(restored.snapshot(), saved);
+    ALLOCATIONS.set(Some(0));
+    let sample = restored.step(0.0, 0.25);
+    let operations = ALLOCATIONS.replace(None).unwrap();
+    assert_eq!(operations, 0);
+    assert_eq!(sample, Ok(0.25));
+    assert_eq!(sample, voice.step(0.0, 0.25));
+    assert_eq!(restored.snapshot(), voice.snapshot());
+}
 
 #[test]
 fn marker_queries_follow_commands_and_preserve_snapshots() {

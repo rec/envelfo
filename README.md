@@ -379,6 +379,26 @@ wheel outside the source tree without NumPy or enge, and tests Rust
 independently in debug and release builds, with JSON snapshots disabled and
 enabled. See the [release workflow](.github/workflows/test.yml) for the commands.
 
+## Audio-rate LFOs
+
+For a named voice LFO with live rate or depth, prepare
+`envelfo.audio_lfo.AudioLFO(definition, sample_rate)` in Python or
+`engelfo::lfo::AudioLFO::new(&definition, sample_rate, None)` in Rust. Use an
+elapsed seconds-clock LFO with no markers or authored commands on that LFO.
+The host selects these voices and supplies a positive integer sample rate.
+
+Call `step(rate_hz, depth)` once per frame with the effective parameters for
+that frame, including the resolved authored value for an untargeted parameter.
+It samples the current phase, applies depth around the center, weights the
+result by delay and fade, and integrates rate for the following frame. Zero
+rate holds phase while activation age advances. Depth must lie between zero
+and `1 - abs(center)`.
+
+Save `snapshot()` with the same definition, sample rate and host control state.
+Restore by passing that snapshot at construction. Rust provides Serde support
+under the `snapshots` feature. The Rust step uses no heap storage. Python
+reuses the voice object and performs ordinary Python numeric operations.
+
 ## Optional MIDI control output
 
 Install `enveLFO[midi]` (`uv sync --extra midi`) for `envelfo.midi`, or select the

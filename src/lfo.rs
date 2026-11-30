@@ -327,3 +327,107 @@ pub struct Value {
     pub weight: f64,
     pub status: Status,
 }
+
+/// Phase and voice age at the next frame. Save the definition and sample rate
+/// alongside this state, and resume with the same effective input stream.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "snapshots", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "snapshots", serde(deny_unknown_fields))]
+pub struct AudioLFOState {
+    phase: f64,
+    age_frames: u64,
+}
+
+/// One voice's audio-rate LFO. The host supplies the effective rate and depth
+/// on each frame and owns all event scheduling and voice lifetime.
+#[derive(Clone, Debug)]
+pub struct AudioLFO {
+    state: AudioLFOState,
+    sample_rate: f64,
+    shape: Shape,
+    duty: f64,
+    delay: f64,
+    fade: f64,
+    center: f64,
+    maximum_depth: f64,
+}
+
+impl AudioLFO {
+    /// Prepare for a fresh voice or restore its saved phase and age.
+    /// Use only for elapsed seconds-clock LFOs with no markers or commands.
+    pub fn new(
+        definition: &LFO,
+        sample_rate: u32,
+        state: Option<AudioLFOState>,
+    ) -> Result<Self, Error> {
+        definition.validate()?;
+        if definition.clock != Clock::Seconds || definition.driver != Driver::Elapsed {
+            return Err(Error::Unsupported("audio LFO requires elapsed seconds"));
+        }
+        if sample_rate == 0 {
+            return Err(Error::InvalidDefinition("sample rate must be positive"));
+        }
+        let state = state.unwrap_or(AudioLFOState {
+            phase: definition.phase.as_f64().min(1.0_f64.next_down()),
+            age_frames: 0,
+        });
+        if !(0.0..1.0).contains(&state.phase) {
+            return Err(Error::InvalidDefinition("invalid audio LFO phase"));
+        }
+        Ok(Self {
+            state,
+            sample_rate: f64::from(sample_rate),
+            shape: definition.shape,
+            duty: definition.duty.as_f64(),
+            delay: definition.delay.as_f64(),
+            fade: definition.fade.as_f64(),
+            center: definition.center,
+            maximum_depth: 1.0 - definition.center.abs(),
+        })
+    }
+
+    pub fn snapshot(&self) -> AudioLFOState {
+        self.state
+    }
+
+    /// Return the weighted signal at this frame, then advance phase and age
+    /// by one frame. Uses no heap storage. Errors leave state untouched.
+    pub fn step(&mut self, rate_hz: f64, depth: f64) -> Result<f64, Error> {
+        if !rate_hz.is_finite() || rate_hz < 0.0 {
+            return Err(Error::InvalidDefinition(
+                "audio LFO rate must be finite and nonnegative",
+            ));
+        }
+        if !(0.0..=self.maximum_depth).contains(&depth) {
+            return Err(Error::InvalidDefinition(
+                "audio LFO depth exceeds its allowed range",
+            ));
+        }
+        let next_age = self
+            .state
+            .age_frames
+            .checked_add(1)
+            .ok_or(Error::Overflow)?;
+        let phase = self.state.phase;
+        let shape = match self.shape {
+            Shape::Sine => (TAU * phase).sin(),
+            Shape::Square if phase < self.duty => 1.0,
+            Shape::Square => -1.0,
+            Shape::Triangle if phase < self.duty => 2.0 * (phase / self.duty) - 1.0,
+            Shape::Triangle => 2.0 * ((1.0 - phase) / (1.0 - self.duty)) - 1.0,
+        };
+        let elapsed = self.state.age_frames as f64 / self.sample_rate - self.delay;
+        let weight = if elapsed < 0.0 {
+            0.0
+        } else if self.fade == 0.0 {
+            1.0
+        } else {
+            (elapsed / self.fade).min(1.0)
+        };
+        self.state = AudioLFOState {
+            phase: (phase + (rate_hz % self.sample_rate) / self.sample_rate) % 1.0,
+            age_frames: next_age,
+        };
+        Ok((self.center + depth * shape) * weight)
+    }
+}
