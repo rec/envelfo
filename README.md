@@ -1,4 +1,4 @@
-# enveLFO
+# 〰️ `envelfo`: Reusable envelopes, LFOs, and event-driven control signals 〰️
 
 One-shot seconds-clock Envelopes also support uFor's `exponential_approach`
 stage. Entry captures the phase level and resolves the stage to ordinary curved

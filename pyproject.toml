@@ -1,7 +1,7 @@
 [project]
 name = "envelfo"
 version = "0.1.0"
-description = "Reusable envelopes, LFOs, and event-driven control signals"
+description = "〰️ Reusable envelopes, LFOs, and event-driven control signals 〰️"
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.13"
