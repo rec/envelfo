@@ -80,49 +80,8 @@ class StageEntryEnvelope:
             raise ValueError('Stage capture requires a positive integer sample rate')
         if not definition.stage_controls or not isinstance(definition.initial, float):
             raise ValueError('Stage capture requires a controlled envelope')
-        controls = {(c.phase, c.segment_index): c for c in definition.stage_controls}
-        phases: list[tuple[_Stage, ...]] = []
-        for phase, parts in (
-            ('on', definition.segments),
-            ('release', definition.release),
-        ):
-            stages = []
-            total_frames = 0
-            for index, segment in enumerate(parts):
-                assert isinstance(segment, Segment)
-                frames = number.checked_multiply(segment.duration, sample_rate)
-                depths = ()
-                if (control := controls.get((phase, index))) is not None:
-                    depths = tuple(
-                        _ControlDepth(
-                            name,
-                            number.checked_multiply(
-                                control.duration_depths.get(name, Fraction(0)),
-                                sample_rate,
-                            ),
-                            control.target_depths.get(name, 0.0),
-                        )
-                        for name in sorted(
-                            control.duration_depths.keys()
-                            | control.target_depths.keys()
-                        )
-                    )
-                minimum = maximum = frames
-                for depth in depths:
-                    if depth.frames < 0:
-                        minimum = number.checked_add(minimum, depth.frames)
-                    elif depth.frames > 0:
-                        maximum = number.checked_add(maximum, depth.frames)
-                if minimum < 0:
-                    raise ValueError('Stage capture requires nonnegative durations')
-                total_frames += ceil(maximum)
-                if total_frames > number.MAX_INTEGER:
-                    raise ValueError('Stage capture exceeds the frame range')
-                stages.append(_Stage(segment.model_copy(deep=True), frames, depths))
-            phases.append(tuple(stages))
-        return cls(
-            definition.initial, phases[0], phases[1], definition.dynamic_stage_controls
-        )
+        on, release = _prepare_stages(definition, sample_rate)
+        return cls(definition.initial, on, release, definition.dynamic_stage_controls)
 
     def start(
         self, frame: int, observe: Callable[[str, int], float]
@@ -316,6 +275,51 @@ class StageEntryEnvelope:
             end_frame=end,
             target=target,
         )
+
+
+def _prepare_stages(
+    definition: Envelope, sample_rate: int
+) -> tuple[tuple[_Stage, ...], tuple[_Stage, ...]]:
+    controls = {(c.phase, c.segment_index): c for c in definition.stage_controls}
+    phases: list[tuple[_Stage, ...]] = []
+    for phase, parts in (
+        ('on', definition.segments),
+        ('release', definition.release),
+    ):
+        stages = []
+        total_frames = 0
+        for index, segment in enumerate(parts):
+            assert isinstance(segment, Segment)
+            frames = number.checked_multiply(segment.duration, sample_rate)
+            depths = ()
+            if (control := controls.get((phase, index))) is not None:
+                depths = tuple(
+                    _ControlDepth(
+                        name,
+                        number.checked_multiply(
+                            control.duration_depths.get(name, Fraction(0)),
+                            sample_rate,
+                        ),
+                        control.target_depths.get(name, 0.0),
+                    )
+                    for name in sorted(
+                        control.duration_depths.keys() | control.target_depths.keys()
+                    )
+                )
+            minimum = maximum = frames
+            for depth in depths:
+                if depth.frames < 0:
+                    minimum = number.checked_add(minimum, depth.frames)
+                elif depth.frames > 0:
+                    maximum = number.checked_add(maximum, depth.frames)
+            if minimum < 0:
+                raise ValueError('Stage capture requires nonnegative durations')
+            total_frames += ceil(maximum)
+            if total_frames > number.MAX_INTEGER:
+                raise ValueError('Stage capture exceeds the frame range')
+            stages.append(_Stage(segment.model_copy(deep=True), frames, depths))
+        phases.append(tuple(stages))
+    return phases[0], phases[1]
 
 
 def _capture(
