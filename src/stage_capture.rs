@@ -1,5 +1,7 @@
 //! Forward finite envelope stages that read part controls at entry.
 
+pub mod callback;
+
 use crate::envelope::{Segment, segment_progress};
 use crate::lfo::Value;
 use crate::time::Time;

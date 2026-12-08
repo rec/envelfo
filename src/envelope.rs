@@ -20,6 +20,10 @@ pub struct ProgressTable(Arc<[f64]>);
 impl ProgressTable {
     const MAX_POINTS: usize = 128;
 
+    pub(crate) fn points(&self) -> &[f64] {
+        &self.0
+    }
+
     pub fn new(points: &[f64]) -> Result<Self, Error> {
         if !(2..=Self::MAX_POINTS).contains(&points.len())
             || points.first() != Some(&0.0)
