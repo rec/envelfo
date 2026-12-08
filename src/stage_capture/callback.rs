@@ -46,6 +46,28 @@ impl<'a> CallbackControl<'a> {
     }
 }
 
+/// Read a sorted stream of events without materializing a per-control slice.
+/// Equal offsets retain the final submitted value.
+pub fn queued_control_value(
+    initial: f32,
+    offset: u32,
+    events: impl IntoIterator<Item = ControlEvent>,
+) -> f32 {
+    let mut result = initial;
+    let mut selected = None;
+    for event in events {
+        if (offset == 0 && event.offset != 0) || selected.is_some_and(|first| event.offset > first)
+        {
+            break;
+        }
+        result = event.value;
+        if event.offset >= offset {
+            selected = Some(event.offset);
+        }
+    }
+    result
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(
     feature = "snapshots",
@@ -127,11 +149,24 @@ impl CallbackEnvelope {
         release: bool,
         controls: &[CallbackControl<'_>],
     ) -> Result<Value, Error> {
+        self.sample_with(state, offset, release, |source, at| {
+            Ok(controls.get(source).ok_or(Error::InvalidSignal)?.value(at))
+        })
+    }
+
+    /// Advance using the host's read-only lookup over the complete callback.
+    pub fn sample_with(
+        &self,
+        state: &mut CallbackEnvelopeState,
+        offset: u32,
+        release: bool,
+        mut observe: impl FnMut(usize, u32) -> Result<f32, Error>,
+    ) -> Result<Value, Error> {
         let mut next = *state;
         if release && next.phase == Phase::On {
             next.phase = Phase::Release;
             next.index = 0;
-            self.enter(&mut next, controls)?;
+            self.enter(&mut next, &mut observe)?;
         } else if !next.started {
             next.started = true;
             // Prior refreshes in the onset callback observed controls while the
@@ -141,9 +176,9 @@ impl CallbackEnvelope {
             } else {
                 0
             };
-            self.capture(&mut next, refresh, controls)?;
+            self.capture(&mut next, refresh, &mut observe)?;
         } else if self.dynamic && offset % REFRESH_FRAMES == 0 {
-            self.capture(&mut next, offset, controls)?;
+            self.capture(&mut next, offset, &mut observe)?;
         }
         let stages = self.parts(next.phase);
         while let Some(stage) = stages.get(next.index) {
@@ -168,7 +203,7 @@ impl CallbackEnvelope {
                 next.value = next.target;
             }
             next.index += 1;
-            self.enter(&mut next, controls)?;
+            self.enter(&mut next, &mut observe)?;
         }
         next.value = 0.0;
         *state = next;
@@ -189,28 +224,28 @@ impl CallbackEnvelope {
     fn enter(
         &self,
         state: &mut CallbackEnvelopeState,
-        controls: &[CallbackControl<'_>],
+        observe: &mut impl FnMut(usize, u32) -> Result<f32, Error>,
     ) -> Result<(), Error> {
         state.elapsed = 0.0;
         state.entry = state.value;
         state.started = true;
-        self.capture(state, 0, controls)
+        self.capture(state, 0, observe)
     }
 
     fn capture(
         &self,
         state: &mut CallbackEnvelopeState,
         offset: u32,
-        controls: &[CallbackControl<'_>],
+        observe: &mut impl FnMut(usize, u32) -> Result<f32, Error>,
     ) -> Result<(), Error> {
         if let Some(stage) = self.parts(state.phase).get(state.index) {
             let mut duration = stage.frames.as_f64() as f32;
             let mut target = stage.segment.to as f32;
             for depth in &stage.depths {
-                let value = controls
-                    .get(depth.source)
-                    .ok_or(Error::InvalidSignal)?
-                    .value(offset);
+                let value = observe(depth.source, offset)?;
+                if !(0.0..=1.0).contains(&value) {
+                    return Err(Error::InvalidSignal);
+                }
                 duration += value * depth.frames.as_f64() as f32;
                 target += value * depth.target as f32;
             }

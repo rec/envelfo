@@ -1,5 +1,7 @@
 use engelfo::envelope::Segment;
-use engelfo::stage_capture::callback::{CallbackControl, CallbackEnvelope, ControlEvent};
+use engelfo::stage_capture::callback::{
+    CallbackControl, CallbackEnvelope, ControlEvent, queued_control_value,
+};
 use engelfo::stage_capture::{ControlDepth, Stage};
 use engelfo::time::Time;
 
@@ -24,6 +26,12 @@ fn callback_control_keeps_the_held_value_at_zero_and_uses_queued_events_at_refre
         },
     ];
     let track = CallbackControl::new(0.125, &events).unwrap();
+    for offset in 0..=80 {
+        assert_eq!(
+            queued_control_value(0.125, offset, events),
+            track.value(offset)
+        );
+    }
     assert_eq!(
         [0, 16, 32, 37, 48, 79, 80].map(|offset| track.value(offset)),
         [0.125, 0.5, 0.5, 0.5, 1.0, 1.0, 1.0]
