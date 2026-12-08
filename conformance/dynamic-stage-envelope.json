@@ -1,0 +1,34 @@
+{
+  "sample_rate": 16,
+  "onset": 3,
+  "release": 51,
+  "definition": {
+    "kind": "envelope",
+    "dynamic_stage_controls": true,
+    "segments": [{"duration": "4 s", "to": 0.25}, {"duration": "1/2 s", "to": 0.5}],
+    "release": [{"duration": "3 s", "to": 0.25}, {"duration": "1/2 s", "to": 0}],
+    "stage_controls": [
+      {"phase": "on", "segment_index": 0, "duration_depths": {"slow": "-4 s"}, "target_depths": {"accent": 0.5}},
+      {"phase": "on", "segment_index": 1, "duration_depths": {"tail": "2 s"}, "target_depths": {"tail": 0.25}},
+      {"phase": "release", "segment_index": 0, "duration_depths": {"slow": "-3 s"}}
+    ]
+  },
+  "cases": [
+    {
+      "name": "positive",
+      "controls": [[15, "accent", 1], [15, "slow", 0.875], [34, "tail", 1], [50, "slow", 0], [60, "slow", 1]],
+      "observations": [[18, 0.05859375], [19, 0.05859375], [27, 0.5], [35, 0.33515625], [51, 0.59443359375], [67, 0.25], [71, 0.125], [75, 0]]
+    },
+    {
+      "name": "zero",
+      "controls": [[15, "accent", 1], [15, "slow", 1], [34, "tail", 1], [50, "slow", 0], [60, "slow", 1]],
+      "observations": [[18, 0.05859375], [19, 0.75], [27, 0.5], [35, 0.75], [51, 0.75], [67, 0.25], [71, 0.125], [75, 0]]
+    },
+    {
+      "name": "shortened-terminal-release",
+      "release_stages": [{"duration": "3 s", "to": 0}],
+      "controls": [[15, "accent", 1], [15, "slow", 1], [50, "slow", 0], [60, "slow", 0.875]],
+      "observations": [[18, 0.05859375], [19, 0.75], [35, 0.5], [51, 0.5], [66, 0.34375], [67, 0], [71, 0]]
+    }
+  ]
+}

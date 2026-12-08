@@ -12,6 +12,59 @@ use allocations::ALLOCATIONS;
 const CONTROLS: [&str; 3] = ["accent", "slow", "tail"];
 
 #[test]
+fn dynamic_controls_preserve_refresh_across_partitions_and_release() {
+    let fixture: Value =
+        serde_json::from_str(include_str!("../conformance/dynamic-stage-envelope.json")).unwrap();
+    let onset = fixture["onset"].as_i64().unwrap();
+    let release = fixture["release"].as_i64().unwrap();
+    for case in fixture["cases"].as_array().unwrap() {
+        let mut definition = fixture["definition"].clone();
+        if let Some(release_stages) = case.get("release_stages") {
+            definition["release"] = release_stages.clone();
+        }
+        let envelope = prepare(&definition, fixture["sample_rate"].as_i64().unwrap());
+        let observe = |source, frame| lookup(case, source, frame);
+        let advance = |state, frame| {
+            if frame == release {
+                envelope.note_off(state, frame, observe)
+            } else {
+                envelope.settle(state, frame, observe)
+            }
+            .unwrap()
+        };
+        ALLOCATIONS.set(Some(0));
+        let initial = envelope.start(onset, observe).unwrap();
+        let mut sparse = initial;
+        let mut dense = initial;
+        let mut previous = onset;
+        assert_eq!(envelope.next_boundary(initial), Some(19));
+        for row in case["observations"].as_array().unwrap() {
+            let frame = row[0].as_i64().unwrap();
+            for at in previous + 1..=frame {
+                dense = advance(dense, at);
+            }
+            #[cfg(feature = "snapshots")]
+            {
+                assert_eq!(ALLOCATIONS.replace(None), Some(0));
+                sparse = serde_json::from_value(serde_json::to_value(sparse).unwrap()).unwrap();
+                ALLOCATIONS.set(Some(0));
+            }
+            sparse = advance(sparse, frame);
+            assert_eq!(sparse, dense);
+            let actual = envelope.value(sparse, frame).unwrap().value;
+            assert!((actual - row[1].as_f64().unwrap()).abs() < 1e-14);
+            previous = frame;
+        }
+        let settled = envelope.settle(initial, 19, observe).unwrap();
+        for state in [initial, settled] {
+            let state = envelope.note_off(state, 19, |_, _| Ok(0.0)).unwrap();
+            assert_eq!(envelope.value(state, 19).unwrap().value, 0.05859375);
+        }
+        assert_eq!(ALLOCATIONS.replace(None), Some(0));
+    }
+}
+
+#[test]
 fn stage_controls_capture_boundary_values_and_replay_from_snapshots() {
     let case = fixture();
     let envelope = prepare(&case["definition"], case["sample_rate"].as_i64().unwrap());
@@ -183,11 +236,14 @@ fn prepare(definition: &Value, rate: i64) -> StageEntryEnvelope {
             })
             .collect()
     };
-    StageEntryEnvelope::prepare(
+    StageEntryEnvelope::prepare_controlled(
         0.0,
         stages("segments", "on"),
         stages("release", "release"),
         rate,
+        definition["dynamic_stage_controls"]
+            .as_bool()
+            .unwrap_or(false),
     )
     .unwrap()
 }

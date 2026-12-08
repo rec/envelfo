@@ -11,6 +11,56 @@ from envelfo.stage_capture import StageEntryEnvelope, StageEntryState
 CASE = json.loads(
     (Path(__file__).parents[1] / 'conformance/stage-entry-envelope.json').read_text()
 )
+DYNAMIC = json.loads(
+    (Path(__file__).parents[1] / 'conformance/dynamic-stage-envelope.json').read_text()
+)
+
+
+@pytest.mark.parametrize('case', DYNAMIC['cases'], ids=lambda c: c['name'])
+def test_dynamic_controls_preserve_refresh_across_partitions_and_release(
+    case: dict[str, object],
+) -> None:
+    definition = DYNAMIC['definition']
+    if 'release_stages' in case:
+        definition = definition | {'release': case['release_stages']}
+    envelope = StageEntryEnvelope.prepare(
+        Envelope.model_validate(definition), DYNAMIC['sample_rate']
+    )
+    controls = case['controls']
+    observations = case['observations']
+    assert isinstance(controls, list) and isinstance(observations, list)
+
+    def observe(name: str, frame: int) -> float:
+        return next(
+            (v for t, n, v in reversed(controls) if n == name and t <= frame), 0.0
+        )
+
+    onset = DYNAMIC['onset']
+    release = DYNAMIC['release']
+    sparse = dense = envelope.start(onset, observe)
+    assert envelope.next_boundary(sparse) == 19
+    for frame, expected in observations:
+        for at in range(dense.at + 1, frame + 1):
+            dense = (
+                envelope.note_off(dense, at, observe)
+                if at == release
+                else envelope.settle(dense, at, observe)
+            )
+        sparse = StageEntryState.model_validate_json(sparse.model_dump_json())
+        sparse = (
+            envelope.note_off(sparse, frame, observe)
+            if frame == release
+            else envelope.settle(sparse, frame, observe)
+        )
+        assert sparse == dense
+        assert envelope.value(sparse, frame).value == pytest.approx(expected, abs=1e-14)
+
+    # Note-off takes the prior sample even when the frame has already settled.
+    before = envelope.start(onset, observe)
+    after = envelope.settle(before, 19, observe)
+    for state in (before, after):
+        state = envelope.note_off(state, 19, lambda *_: 0.0)
+        assert envelope.value(state, 19).value == 0.05859375
 
 
 def test_stage_controls_capture_boundary_values_and_replay_from_snapshots() -> None:

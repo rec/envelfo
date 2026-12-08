@@ -1,4 +1,4 @@
-"""Forward finite envelope stages that read part controls at entry."""
+"""Forward finite envelope stages controlled by sampler part inputs."""
 
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -23,11 +23,29 @@ class StageEntryState(Model):
     entry_level: UnitInterval
     end_frame: int | None = Field(ge=0, le=number.MAX_INTEGER, strict=True)
     target: UnitInterval
+    onset: int | None = Field(
+        default=None,
+        ge=0,
+        le=number.MAX_INTEGER,
+        strict=True,
+        exclude_if=lambda v: v is None,
+    )
+    previous_level: UnitInterval | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
 
     @model_validator(mode='after')
     def valid_span(self) -> Self:
-        if self.at < self.entry_frame or (
-            self.end_frame is not None and self.end_frame < self.at
+        if (
+            self.at < self.entry_frame
+            or (self.end_frame is not None and self.end_frame < self.entry_frame)
+            or (
+                self.onset is None
+                and self.end_frame is not None
+                and self.end_frame < self.at
+            )
+            or (self.onset is not None and self.onset > self.entry_frame)
+            or ((self.onset is None) != (self.previous_level is None))
         ):
             raise ValueError('Invalid captured envelope stage frames')
         return self
@@ -54,6 +72,7 @@ class StageEntryEnvelope:
     _initial: float
     _on: tuple[_Stage, ...]
     _release: tuple[_Stage, ...]
+    _dynamic: bool
 
     @classmethod
     def prepare(cls, definition: Envelope, sample_rate: int) -> Self:
@@ -101,7 +120,9 @@ class StageEntryEnvelope:
                     raise ValueError('Stage capture exceeds the frame range')
                 stages.append(_Stage(segment.model_copy(deep=True), frames, depths))
             phases.append(tuple(stages))
-        return cls(definition.initial, phases[0], phases[1])
+        return cls(
+            definition.initial, phases[0], phases[1], definition.dynamic_stage_controls
+        )
 
     def start(
         self, frame: int, observe: Callable[[str, int], float]
@@ -110,6 +131,10 @@ class StageEntryEnvelope:
         if type(frame) is not int or not 0 <= frame <= number.MAX_INTEGER:
             raise ValueError('Stage capture requires a valid activation frame')
         state = self._enter('on', 0, frame, self._initial, observe)
+        if self._dynamic:
+            state = state.model_copy(
+                update={'onset': frame, 'previous_level': self._initial}
+            )
         return self.settle(state, frame, observe)
 
     def settle(
@@ -121,6 +146,8 @@ class StageEntryEnvelope:
             raise ValueError(
                 'Stage capture cannot move backward or beyond the frame range'
             )
+        if self._dynamic:
+            return self._settle_dynamic(state, frame, observe)
         while (end := state.end_frame) is not None and end <= frame:
             state = self._enter(
                 state.phase, state.segment_index + 1, end, state.target, observe
@@ -130,7 +157,21 @@ class StageEntryEnvelope:
     def note_off(
         self, state: StageEntryState, frame: int, observe: Callable[[str, int], float]
     ) -> StageEntryState:
-        """Settle through the release frame and capture the analytic outgoing level."""
+        """Capture the outgoing level and enter release at the event frame."""
+        if self._dynamic and state.phase == 'on':
+            self._validate_state(state)
+            if type(frame) is not int or not state.at <= frame <= number.MAX_INTEGER:
+                raise ValueError('Stage capture requires a valid release frame')
+            if frame > state.at:
+                state = self.settle(state, frame - 1, observe)
+                level = self.value(state, frame - 1).value
+            else:
+                level = state.previous_level
+                assert level is not None
+            state = self._enter('release', 0, frame, level, observe).model_copy(
+                update={'onset': state.onset, 'previous_level': level}
+            )
+            return self.settle(state, frame, observe)
         state = self.settle(state, frame, observe)
         if state.phase == 'release':
             return state
@@ -139,16 +180,26 @@ class StageEntryEnvelope:
         )
         return self.settle(state, frame, observe)
 
+    def next_boundary(self, state: StageEntryState) -> int | None:
+        """Return the next frame that requires settling before observation."""
+        refresh = self._next_refresh(state)
+        if state.end_frame is None or self._sustained(state):
+            return refresh
+        return state.end_frame if refresh is None else min(state.end_frame, refresh)
+
     def value(self, state: StageEntryState, frame: int) -> EnvelfoValue:
         """Observe within the captured span or after its settled terminal level."""
         stages = self._validate_state(state)
+        boundary = self.next_boundary(state)
         if (
             type(frame) is not int
             or not state.entry_frame <= frame <= number.MAX_INTEGER
-            or (state.end_frame is not None and frame >= state.end_frame)
+            or (boundary is not None and frame >= boundary)
         ):
             raise ValueError('Settle the envelope before observing a different stage')
-        if state.end_frame is None:
+        if state.end_frame is None or (
+            self._sustained(state) and frame >= state.end_frame
+        ):
             return EnvelfoValue(
                 value=state.target,
                 weight=1,
@@ -168,12 +219,76 @@ class StageEntryEnvelope:
 
     def _validate_state(self, state: StageEntryState) -> tuple[_Stage, ...]:
         stages = self._on if state.phase == 'on' else self._release
+        if (state.onset is not None) != self._dynamic:
+            raise ValueError('Envelope state has a different stage capture mode')
         if state.end_frame is None:
             if state.segment_index != len(stages) or state.entry_level != state.target:
                 raise ValueError('Invalid terminal envelope stage')
-        elif state.segment_index >= len(stages):
+        elif state.segment_index >= len(stages) or (
+            state.end_frame < state.at and not self._sustained(state)
+        ):
             raise ValueError('Invalid captured envelope stage index')
         return stages
+
+    def _settle_dynamic(
+        self, state: StageEntryState, frame: int, observe: Callable[[str, int], float]
+    ) -> StageEntryState:
+        while True:
+            boundary = self.next_boundary(state)
+            if boundary is None or boundary > frame:
+                if frame > state.at:
+                    level = self.value(state, frame - 1).value
+                    state = state.model_copy(
+                        update={'at': frame, 'previous_level': level}
+                    )
+                return state
+            previous = state.previous_level
+            if boundary > state.at:
+                previous = self.value(state, boundary - 1).value
+            assert previous is not None
+            shortened = False
+            if boundary == self._next_refresh(state):
+                stages = self._on if state.phase == 'on' else self._release
+                duration, target = _capture(
+                    stages[state.segment_index], boundary, observe
+                )
+                end = state.entry_frame + duration
+                if end > number.MAX_INTEGER:
+                    raise ValueError('Stage capture exceeds the frame range')
+                assert state.end_frame is not None
+                shortened = 0 < duration and end < state.end_frame
+                state = state.model_copy(update={'end_frame': end, 'target': target})
+            state = state.model_copy(
+                update={'at': boundary, 'previous_level': previous}
+            )
+            if (
+                state.end_frame is not None
+                and state.end_frame <= boundary
+                and not self._sustained(state)
+            ):
+                state = self._enter(
+                    state.phase,
+                    state.segment_index + 1,
+                    boundary,
+                    previous if shortened else state.target,
+                    observe,
+                ).model_copy(update={'onset': state.onset, 'previous_level': previous})
+
+    def _sustained(self, state: StageEntryState) -> bool:
+        return (
+            self._dynamic
+            and state.phase == 'on'
+            and state.segment_index == len(self._on) - 1
+        )
+
+    def _next_refresh(self, state: StageEntryState) -> int | None:
+        if state.onset is None or state.end_frame is None:
+            return None
+        stages = self._on if state.phase == 'on' else self._release
+        if not stages[state.segment_index].depths:
+            return None
+        frame = state.at + 16 - (state.at - state.onset) % 16
+        return frame if frame <= number.MAX_INTEGER else None
 
     def _enter(
         self,
@@ -189,6 +304,8 @@ class StageEntryEnvelope:
             end = frame + duration
         else:
             end = None
+            if phase == 'release':
+                entry = 0.0
             target = entry
         return StageEntryState(
             phase=phase,

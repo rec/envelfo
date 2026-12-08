@@ -47,6 +47,16 @@ pub struct StageEntryState {
     entry_level: f64,
     end_frame: Option<i64>,
     target: f64,
+    #[cfg_attr(
+        feature = "snapshots",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    onset: Option<i64>,
+    #[cfg_attr(
+        feature = "snapshots",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    previous_level: Option<f64>,
 }
 
 impl StageEntryState {
@@ -79,6 +89,7 @@ pub struct StageEntryEnvelope {
     initial: f64,
     on: Vec<PreparedStage>,
     release: Vec<PreparedStage>,
+    dynamic: bool,
 }
 
 impl StageEntryEnvelope {
@@ -87,6 +98,16 @@ impl StageEntryEnvelope {
         on: Vec<Stage>,
         release: Vec<Stage>,
         sample_rate: i64,
+    ) -> Result<Self, Error> {
+        Self::prepare_controlled(initial, on, release, sample_rate, false)
+    }
+
+    pub fn prepare_controlled(
+        initial: f64,
+        on: Vec<Stage>,
+        release: Vec<Stage>,
+        sample_rate: i64,
+        dynamic: bool,
     ) -> Result<Self, Error> {
         if sample_rate <= 0
             || !(0.0..=1.0).contains(&initial)
@@ -106,6 +127,7 @@ impl StageEntryEnvelope {
             initial,
             on: prepare_phase(on, rate)?,
             release: prepare_phase(release, rate)?,
+            dynamic,
         })
     }
 
@@ -118,7 +140,11 @@ impl StageEntryEnvelope {
         if frame < 0 {
             return Err(Error::InvalidTime);
         }
-        let state = self.enter(Phase::On, 0, frame, self.initial, &mut observe)?;
+        let mut state = self.enter(Phase::On, 0, frame, self.initial, &mut observe)?;
+        if self.dynamic {
+            state.onset = Some(frame);
+            state.previous_level = Some(self.initial);
+        }
         self.settle(state, frame, observe)
     }
 
@@ -133,6 +159,9 @@ impl StageEntryEnvelope {
         if frame < state.at {
             return Err(Error::TimeReversed);
         }
+        if self.dynamic {
+            return self.settle_dynamic(state, frame, &mut observe);
+        }
         while let Some(end) = state.end_frame.filter(|end| *end <= frame) {
             state = self.enter(
                 state.phase,
@@ -146,13 +175,29 @@ impl StageEntryEnvelope {
         Ok(state)
     }
 
-    /// Settle through the release frame and capture the analytic outgoing level.
+    /// Capture the outgoing level and enter release at the event frame.
     pub fn note_off(
         &self,
         state: StageEntryState,
         frame: i64,
         mut observe: impl FnMut(usize, i64) -> Result<f64, Error>,
     ) -> Result<StageEntryState, Error> {
+        if self.dynamic && state.phase == Phase::On {
+            self.validate_state(state)?;
+            if frame < state.at {
+                return Err(Error::TimeReversed);
+            }
+            let level = if frame > state.at {
+                let before = self.settle(state, frame - 1, &mut observe)?;
+                self.value(before, frame - 1)?.value
+            } else {
+                state.previous_level.ok_or(Error::InvalidSignal)?
+            };
+            let mut release = self.enter(Phase::Release, 0, frame, level, &mut observe)?;
+            release.onset = state.onset;
+            release.previous_level = Some(level);
+            return self.settle(release, frame, observe);
+        }
         let state = self.settle(state, frame, &mut observe)?;
         if state.phase == Phase::Release {
             return Ok(state);
@@ -162,16 +207,26 @@ impl StageEntryEnvelope {
         self.settle(state, frame, observe)
     }
 
+    /// Return the next frame that requires settling before observation.
+    pub fn next_boundary(&self, state: StageEntryState) -> Option<i64> {
+        let refresh = self.next_refresh(state);
+        match (state.end_frame, refresh) {
+            _ if self.sustained(state) => refresh,
+            (Some(end), Some(refresh)) => Some(end.min(refresh)),
+            (end, refresh) => end.or(refresh),
+        }
+    }
+
     /// Observe within the captured span or after its settled terminal level.
     pub fn value(&self, state: StageEntryState, frame: i64) -> Result<Value, Error> {
         self.validate_state(state)?;
-        if frame < state.entry_frame || state.end_frame.is_some_and(|end| frame >= end) {
+        if frame < state.entry_frame || self.next_boundary(state).is_some_and(|end| frame >= end) {
             return Err(Error::Unsupported(
                 "Settle the envelope before observing a different stage",
             ));
         }
         let (value, status) = match state.end_frame {
-            Some(end) => {
+            Some(end) if frame < end => {
                 let part = &self.parts(state.phase)[state.segment_index].segment;
                 let progress =
                     (frame - state.entry_frame) as f64 / (end - state.entry_frame) as f64;
@@ -181,8 +236,8 @@ impl StageEntryEnvelope {
                     Status::Running,
                 )
             }
-            None if state.phase == Phase::On => (state.target, Status::Held),
-            None => (state.target, Status::Complete),
+            _ if state.phase == Phase::On => (state.target, Status::Held),
+            _ => (state.target, Status::Complete),
         };
         Ok(Value {
             value,
@@ -196,15 +251,92 @@ impl StageEntryEnvelope {
         if state.entry_frame < 0
             || state.at < state.entry_frame
             || match state.end_frame {
-                Some(end) => state.segment_index >= count || end < state.at,
+                Some(end) => {
+                    state.segment_index >= count
+                        || end < state.entry_frame
+                        || (end < state.at && !self.sustained(state))
+                }
                 None => state.segment_index != count || state.entry_level != state.target,
             }
             || !(0.0..=1.0).contains(&state.entry_level)
             || !(0.0..=1.0).contains(&state.target)
+            || self.dynamic != state.onset.is_some()
+            || self.dynamic != state.previous_level.is_some()
+            || state
+                .onset
+                .is_some_and(|onset| onset < 0 || onset > state.entry_frame)
+            || state
+                .previous_level
+                .is_some_and(|v| !(0.0..=1.0).contains(&v))
         {
             return Err(Error::InvalidDefinition("Invalid captured envelope stage"));
         }
         Ok(())
+    }
+
+    fn settle_dynamic(
+        &self,
+        mut state: StageEntryState,
+        frame: i64,
+        observe: &mut impl FnMut(usize, i64) -> Result<f64, Error>,
+    ) -> Result<StageEntryState, Error> {
+        while let Some(boundary) = self.next_boundary(state).filter(|at| *at <= frame) {
+            let previous = if boundary > state.at {
+                Some(self.value(state, boundary - 1)?.value)
+            } else {
+                state.previous_level
+            };
+            let mut shortened = false;
+            if Some(boundary) == self.next_refresh(state) {
+                let stage = &self.parts(state.phase)[state.segment_index];
+                let (duration, target) = stage.capture(boundary, observe)?;
+                let end = state
+                    .entry_frame
+                    .checked_add(duration)
+                    .ok_or(Error::Overflow)?;
+                shortened = duration > 0 && state.end_frame.is_some_and(|old_end| end < old_end);
+                state.end_frame = Some(end);
+                state.target = target;
+            }
+            state.at = boundary;
+            state.previous_level = previous;
+            if state.end_frame.is_some_and(|end| end <= boundary) && !self.sustained(state) {
+                let level = if shortened {
+                    previous.ok_or(Error::InvalidSignal)?
+                } else {
+                    state.target
+                };
+                let mut next = self.enter(
+                    state.phase,
+                    state.segment_index + 1,
+                    boundary,
+                    level,
+                    observe,
+                )?;
+                next.onset = state.onset;
+                next.previous_level = previous;
+                state = next;
+            }
+        }
+        if frame > state.at {
+            state.previous_level = Some(self.value(state, frame - 1)?.value);
+            state.at = frame;
+        }
+        Ok(state)
+    }
+
+    fn sustained(&self, state: StageEntryState) -> bool {
+        self.dynamic && state.phase == Phase::On && state.segment_index == self.on.len() - 1
+    }
+
+    fn next_refresh(&self, state: StageEntryState) -> Option<i64> {
+        let onset = state.onset?;
+        state.end_frame?;
+        let stage = self.parts(state.phase).get(state.segment_index)?;
+        if stage.depths.is_empty() {
+            return None;
+        }
+        state.at.checked_add(16 - (state.at - onset) % 16)
     }
 
     fn parts(&self, phase: Phase) -> &[PreparedStage] {
@@ -230,6 +362,7 @@ impl StageEntryEnvelope {
                     target,
                 )
             }
+            None if phase == Phase::Release => (None, 0.0),
             None => (None, entry),
         };
         Ok(StageEntryState {
@@ -237,9 +370,11 @@ impl StageEntryEnvelope {
             at: frame,
             segment_index: index,
             entry_frame: frame,
-            entry_level: entry,
+            entry_level: if end_frame.is_some() { entry } else { target },
             end_frame,
             target,
+            onset: None,
+            previous_level: None,
         })
     }
 }
