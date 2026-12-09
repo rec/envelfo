@@ -61,6 +61,9 @@ class AudioLFO:
         phase = self._phase
         if self._shape == Waveform.sine:
             shape = sin(tau * phase)
+        elif self._shape == 'parabolic':
+            centered = 2.0 * phase - 1.0
+            shape = -4.0 * centered * (1.0 - abs(centered))
         elif self._shape == Waveform.square:
             shape = 1.0 if phase < self._duty else -1.0
         elif phase < self._duty:

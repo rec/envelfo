@@ -276,6 +276,23 @@ fn waveform_decisions_remain_exact_near_i64_limits() {
 }
 
 #[test]
+fn parabolic_scalar_and_audio_lfos_agree_across_wrap() {
+    let mut definition = LFO::new(Time::ONE).unwrap();
+    definition.shape = Shape::Parabolic;
+    definition.phase = Time::new(1, 8).unwrap();
+    definition.duty = Time::ZERO;
+    let state = definition.initial(Time::ZERO).unwrap();
+    let mut audio = AudioLFO::new(&definition, 8, None).unwrap();
+    let expected = [0.75, 1.0, 0.75, 0.0, -0.75, -1.0, -0.75, 0.0, 0.75, 1.0];
+    for (frame, expected) in expected.into_iter().enumerate() {
+        let at = Time::new(frame as i64, 8).unwrap();
+        let scalar = definition.value(&state, at).unwrap();
+        assert_eq!(scalar.value, expected);
+        assert_eq!(audio.step(1.0, 1.0).unwrap(), scalar);
+    }
+}
+
+#[test]
 fn reset_policies_match_trigger_transport_and_free_playback() {
     for reset in [Reset::Trigger, Reset::Transport, Reset::Free] {
         for command in [Command::NoteOn, Command::NoteOff, Command::Transport] {

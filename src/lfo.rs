@@ -13,6 +13,7 @@ pub enum Shape {
     Sine,
     Square,
     Triangle,
+    Parabolic,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -209,6 +210,7 @@ impl LFO {
         let phase = coordinate.modulo_one();
         let shape = match self.shape {
             Shape::Sine => (TAU * phase.as_f64()).sin(),
+            Shape::Parabolic => parabolic(phase.as_f64()),
             Shape::Square => {
                 if phase < self.duty {
                     1.0
@@ -419,6 +421,7 @@ impl AudioLFO {
         let phase = self.state.phase;
         let shape = match self.shape {
             Shape::Sine => (TAU * phase).sin(),
+            Shape::Parabolic => parabolic(phase),
             Shape::Square if phase < self.duty => 1.0,
             Shape::Square => -1.0,
             Shape::Triangle if phase < self.duty => 2.0 * (phase / self.duty) - 1.0,
@@ -442,4 +445,9 @@ impl AudioLFO {
             status: Status::Running,
         })
     }
+}
+
+fn parabolic(phase: f64) -> f64 {
+    let centered = 2.0 * phase - 1.0;
+    -4.0 * centered * (1.0 - centered.abs())
 }

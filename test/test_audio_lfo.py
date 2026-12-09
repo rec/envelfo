@@ -30,3 +30,25 @@ def test_audio_lfo_refuses_marker_definitions() -> None:
     definition = LFO(rate=1, markers=[Marker(name='tick', position=Fraction(1, 4))])
     with pytest.raises(ValueError, match='no markers'):
         AudioLFO(definition, 48_000)
+
+
+def test_parabolic_audio_lfo_preserves_phase_across_wrap_and_restore() -> None:
+    definition = LFO(
+        rate=1, shape='parabolic', phase=Fraction(1, 8), duty_cycle=Fraction(0)
+    )
+    voice = AudioLFO(definition, 8)
+    assert [voice.step(1, 1) for _ in range(4)] == [
+        (0.75, 1.0),
+        (1.0, 1.0),
+        (0.75, 1.0),
+        (0.0, 1.0),
+    ]
+    restored = AudioLFO(definition, 8, state=voice.snapshot())
+    assert [restored.step(1, 1) for _ in range(6)] == [
+        (-0.75, 1.0),
+        (-1.0, 1.0),
+        (-0.75, 1.0),
+        (0.0, 1.0),
+        (0.75, 1.0),
+        (1.0, 1.0),
+    ]
