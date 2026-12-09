@@ -430,7 +430,7 @@ wheels = [
 [[package]]
 name = "ufor"
 version = "0.2.1"
-source = { git = "https://github.com/rec/ufor?branch=main#1a5879c2be5dfd72d0b579398f49b60ef07a71f7" }
+source = { git = "https://github.com/rec/ufor?branch=main#26a19b620273bd023203facb23207a79d98711b4" }
 dependencies = [
     { name = "pydantic" },
     { name = "reccy" },
