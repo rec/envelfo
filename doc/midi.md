@@ -1,28 +1,39 @@
-# Send MIDI expression
+# MIDI expression
 
-Install the Python MIDI extra with `uv sync --no-editable --extra midi`
-from the project root. Use one mapper per output connection.
+A keyboard’s expression pedal lets you swell or fade a note while
+you play. On a synthesizer that responds to MIDI controller 11, you
+can do the same thing with an envelope or LFO.
 
-Map the [Patch output](patches.md) to controller 11 on channel 1.
-The midpoint becomes MIDI value 64.
+The [Patch example](patches.md) produces an expression level from 0 to 1.
+A MIDI controller takes whole numbers from 0 to 127. The mapper scales
+the level to that range and rounds to the nearest step.
 
-```pycon
->>> from fractions import Fraction
->>> from envelfo.midi import CCTarget, Mapper, Mapping
->>> cc = CCTarget(channel=1, controller=11)
->>> level = Mapping(output="expression", target=cc, input_minimum=0, input_maximum=1)
->>> mapper = Mapper(mappings=[level], byte_rate=1000, burst_bytes=64)
->>> batch = mapper.prepare(at=Fraction(0), values={"expression": 0.5})
->>> batch.messages[0].value
-64
+Install the MIDI extra with `uv sync --no-editable --extra midi` from
+the project root.
 
+```python
+from fractions import Fraction
+
+from envelfo.midi import CCTarget, Mapper, Mapping
+
+pedal = CCTarget(channel=1, controller=11)
+level = Mapping(output="expression", target=pedal, input_minimum=0, input_maximum=1)
+mapper = Mapper(mappings=[level], byte_rate=1000, burst_bytes=64)
+
+batch = mapper.prepare(at=Fraction(0), values={"expression": 0.5})
+print(batch.messages[0].value)  # 64
 ```
 
-Send the messages in order through your MIDI connection. After a successful
-send, call `mapper.confirm(batch)`, even for an empty batch. If delivery is
-uncertain, call `mapper.report_loss()`. Call `mapper.restart()` once the
-connection is ready. The next batch refreshes every destination.
+## Sending changes
 
-Supply all mapped values each time, in increasing time order. Make the
-burst large enough for the first batch. Give each controller one writer.
-A 14-bit CC reserves both its number and that number plus 32.
+Use one mapper per MIDI connection. At each tick, pass the current
+time in seconds and the Patch’s `result.values` to `prepare`. Your
+program sends the messages in `batch.messages` in order.
+
+Once the send succeeds, call `mapper.confirm(batch)`. Now the mapper
+knows the instrument is at 64. If the next level also rounds to 64,
+there’s nothing to send. Confirm empty batches too.
+
+If you lose the connection mid-batch, call `mapper.report_loss()`.
+After reconnecting, call `mapper.restart()` so the next batch sends
+every mapped value again.

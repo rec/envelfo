@@ -1,13 +1,14 @@
 # enveLFO
 
-Use an envelope for a change that follows a note, an LFO for a repeating
-change, or a Patch to combine signals. Your program supplies the time and
-decides where to send each value.
+How loud should a note be half a second after you play it? What if
+you’ve already let go of the key?
 
-The Python package is `envelfo`. The Rust crate is `engelfo`.
+enveLFO calculates values like these for your synthesizer, sampler or
+MIDI controller. You supply the time and decide what each value controls.
+The examples use Python (`envelfo`) and Rust (`engelfo`).
 
-- [Fade in and release a note](envelopes.md)
-- [Sample a repeating wave](lfo.md)
-- [Map a wave to a named Patch output](patches.md)
-- [Send MIDI expression](midi.md)
-- [Run a Rust Patch in an audio callback](performance.md)
+- [Envelopes](envelopes.md) shape a note as you play, hold and release it.
+- [Low-frequency oscillators](lfo.md) make a sound pulse or waver.
+- [Patches](patches.md) connect signals and give the results names.
+- [MIDI expression](midi.md) turns a changing level into controller messages.
+- [Rust audio callbacks](performance.md) run a Patch during playback.

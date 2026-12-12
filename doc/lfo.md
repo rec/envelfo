@@ -1,32 +1,49 @@
-# Sample a repeating wave
+# Low-frequency oscillators
 
-A 1 Hz sine wave peaks a quarter second after it starts. Use fractions
-for exact times. You can read several positions from the same state.
+A low-frequency oscillator (LFO) repeats a shape over and over.
+Use it to vary the volume of a held note and you hear **tremolo**.
+Vary the pitch instead and you hear **vibrato**.
 
-```pycon
->>> from fractions import Fraction
->>> from ufor.envelfo import LFO
->>> from envelfo.runtime import initial_envelfo, envelfo_at
->>> wave = LFO(rate=1)
->>> state = initial_envelfo(wave, Fraction(0))
->>> envelfo_at(wave, state, Fraction(1, 4)).value
-1.0
+For a gentle tremolo, let the volume swing between half and full.
+The **center** is the midpoint, 0.75. The **depth** is how far the
+wave travels on either side of that midpoint, 0.25.
 
+```python
+from fractions import Fraction
+
+from envelfo.runtime import envelfo_at, initial_envelfo
+from ufor.envelfo import LFO
+
+tremolo = LFO(rate=1, center=0.75, depth=0.25)
+state = initial_envelfo(tremolo, Fraction(0))
+
+for quarter in range(5):
+    print(envelfo_at(tremolo, state, Fraction(quarter, 4)).value)
 ```
 
-For live speed changes, step once per audio frame. At 48 kHz, one frame
-at 12 kHz advances a quarter cycle. Setting the next rate to zero holds
-that phase.
+The default sine wave starts in the middle and rises. At one cycle per
+second, the five readings trace a whole cycle.
 
-```pycon
->>> from envelfo.audio_lfo import AudioLFO
->>> voice = AudioLFO(wave, 48_000)
->>> voice.step(12_000, 1)
-(0.0, 1.0)
->>> voice.step(0, 1)
-(1.0, 1.0)
+| Seconds | 0 | ¼ | ½ | ¾ | 1 |
+| --- | --- | --- | --- | --- | --- |
+| Volume | 0.75 | 1 | 0.75 | 0.5 | 0.75 |
 
+Change `rate` to 5 for five pulses a second. The loudest and quietest
+points stay the same.
+
+## Changing speed as you play
+
+The position within a cycle is its **phase**. To change speed without
+jumping to a different phase, step the oscillator once per audio frame.
+
+```python
+from envelfo.audio_lfo import AudioLFO
+
+voice = AudioLFO(tremolo, 48_000)
+level, weight = voice.step(5, 0.25)
 ```
 
-The pair is the signal and its activation weight. During delay or fade,
-use the weight to blend between the original and modulated values.
+Each call reads the current level, then advances the phase at the
+given rate. A rate of zero freezes the wave where it is. With a delay
+or fade-in, use `weight` to blend from the original volume to the
+tremolo volume.
