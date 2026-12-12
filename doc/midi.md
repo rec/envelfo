@@ -1,72 +1,28 @@
-# MIDI output from named observations
+# Send MIDI expression
 
-Enable Python support with `uv sync --no-editable --extra midi`. Rust includes
-`engelfo::midi` by default. Set `default-features = false` to omit middy.
+Install the Python MIDI extra with `uv sync --no-editable --extra midi`
+from the project root. Use one mapper per output connection.
 
-Map each output name to a CC, 14-bit CC, RPN or NRPN target. Give each mapping a
-finite, increasing input range and optional integer output bounds. Supply all
-mapped values on each observation. Values outside their ranges are rejected.
-The mapper rounds to the nearest integer with ties to even, then suppresses
-values that match the last confirmed MIDI value.
+Map the [Patch output](patches.md) to controller 11 on channel 1.
+The midpoint becomes MIDI value 64.
 
-Give each destination one owner per channel. A 14-bit CC on controller
-`n` reserves both `n` and `n + 32`. The mapper rejects either overlap.
-Avoid writing those bytes elsewhere, since the mapper suppresses repeats
-based on the last confirmed value.
+```pycon
+>>> from fractions import Fraction
+>>> from envelfo.midi import CCTarget, Mapper, Mapping
+>>> cc = CCTarget(channel=1, controller=11)
+>>> level = Mapping(output="expression", target=cc, input_minimum=0, input_maximum=1)
+>>> mapper = Mapper(mappings=[level], byte_rate=1000, burst_bytes=64)
+>>> batch = mapper.prepare(at=Fraction(0), values={"expression": 0.5})
+>>> batch.messages[0].value
+64
 
-## Send and confirm
-
-Use one serialized mapper per output connection. The host supplies monotonic
-admission time in seconds, sends the messages in order and confirms the original
-batch. Confirm empty batches too. This advances admission time without spending
-bytes.
-
-```python
-from fractions import Fraction
-
-from envelfo.midi import CCTarget, Mapper, Mapping
-
-mapper = Mapper(
-    mappings=[
-        Mapping(
-            output="expression",
-            target=CCTarget(channel=1, controller=11),
-            input_minimum=0.0,
-            input_maximum=1.0,
-        )
-    ],
-    byte_rate=1000,
-    burst_bytes=64,
-)
-
-batch = mapper.prepare(at=Fraction(1, 4), values={"expression": 0.5})
-completed = False
-try:
-    for message in batch.messages:
-        connection.send(message)  # Host-owned middy output
-    mapper.confirm(batch)
-    completed = True
-finally:
-    if not completed:
-        mapper.report_loss()
 ```
 
-Rust follows the same flow with `Mapper::prepare`, `batch.messages()` and
-`Mapper::confirm`. Send compound messages intact. Use `MidiMessage::expand()`
-when you need to inspect their primitive order.
+Send the messages in order through your MIDI connection. After a successful
+send, call `mapper.confirm(batch)`, even for an empty batch. If delivery is
+uncertain, call `mapper.report_loss()`. Call `mapper.restart()` once the
+connection is ready. The next batch refreshes every destination.
 
-The byte budget starts full and must fit the complete initial batch. It counts
-expanded MIDI bytes, including status bytes and parameter selection and release.
-Over-budget observations are rejected immediately. The host controls when bytes
-reach the transport.
-
-Call `report_loss()` after a partial or uncertain send. Once the connection is
-usable again, call `restart()`. The next observation sends every target with a
-fresh budget. Neither call sends bytes.
-
-For arpeg integration, use the bridge's existing named observations. Deliver
-entry controls before the fresh note-on and keep each MIDI destination under one
-owner.
-
-The [CoreMIDI qualification test](../test/qualification/midi_output.py) uses
-test-owned virtual ports on macOS.
+Supply all mapped values each time, in increasing time order. Make the
+burst large enough for the first batch. Give each controller one writer.
+A 14-bit CC reserves both its number and that number plus 32.
