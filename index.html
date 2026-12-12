@@ -219,7 +219,7 @@
   <span class="md-ellipsis">
     
   
-  Fade in and release a note
+  Envelopes
 
     
   </span>
@@ -245,7 +245,7 @@
   <span class="md-ellipsis">
     
   
-  Sample a repeating wave
+  Low-frequency oscillators
 
     
   </span>
@@ -271,7 +271,7 @@
   <span class="md-ellipsis">
     
   
-  Send MIDI expression
+  MIDI expression
 
     
   </span>
@@ -297,7 +297,7 @@
   <span class="md-ellipsis">
     
   
-  Map a wave to a named output
+  Patches
 
     
   </span>
@@ -323,7 +323,7 @@
   <span class="md-ellipsis">
     
   
-  Run a Rust Patch in an audio callback
+  Rust audio callbacks
 
     
   </span>
@@ -769,16 +769,17 @@
 
 
 <h1 id="envelfo">enveLFO<a class="headerlink" href="#envelfo" title="Permanent link">&para;</a></h1>
-<p>Use an envelope for a change that follows a note, an LFO for a repeating
-change, or a Patch to combine signals. Your program supplies the time and
-decides where to send each value.</p>
-<p>The Python package is <code>envelfo</code>. The Rust crate is <code>engelfo</code>.</p>
+<p>How loud should a note be half a second after you play it? What if
+you’ve already let go of the key?</p>
+<p>enveLFO calculates values like these for your synthesizer, sampler or
+MIDI controller. You supply the time and decide what each value controls.
+The examples use Python (<code>envelfo</code>) and Rust (<code>engelfo</code>).</p>
 <ul>
-<li><a href="envelopes/">Fade in and release a note</a></li>
-<li><a href="lfo/">Sample a repeating wave</a></li>
-<li><a href="patches/">Map a wave to a named Patch output</a></li>
-<li><a href="midi/">Send MIDI expression</a></li>
-<li><a href="performance/">Run a Rust Patch in an audio callback</a></li>
+<li><a href="envelopes/">Envelopes</a> shape a note as you play, hold and release it.</li>
+<li><a href="lfo/">Low-frequency oscillators</a> make a sound pulse or waver.</li>
+<li><a href="patches/">Patches</a> connect signals and give the results names.</li>
+<li><a href="midi/">MIDI expression</a> turns a changing level into controller messages.</li>
+<li><a href="performance/">Rust audio callbacks</a> run a Patch during playback.</li>
 </ul>
 
 

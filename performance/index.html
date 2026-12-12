@@ -28,7 +28,7 @@
     
     
       
-        <title>Run a Rust Patch in an audio callback - envelfo</title>
+        <title>Rust audio callbacks - envelfo</title>
       
     
     
@@ -106,7 +106,7 @@
         <div class="md-header__topic" data-md-component="header-topic">
           <span class="md-ellipsis">
             
-              Run a Rust Patch in an audio callback
+              Rust audio callbacks
             
           </span>
         </div>
@@ -211,7 +211,7 @@
   <span class="md-ellipsis">
     
   
-  Fade in and release a note
+  Envelopes
 
     
   </span>
@@ -237,7 +237,7 @@
   <span class="md-ellipsis">
     
   
-  Sample a repeating wave
+  Low-frequency oscillators
 
     
   </span>
@@ -263,7 +263,7 @@
   <span class="md-ellipsis">
     
   
-  Send MIDI expression
+  MIDI expression
 
     
   </span>
@@ -289,7 +289,7 @@
   <span class="md-ellipsis">
     
   
-  Map a wave to a named output
+  Patches
 
     
   </span>
@@ -317,6 +317,23 @@
         
       
       
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Rust audio callbacks
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
       <a href="././" class="md-nav__link md-nav__link--active">
         
   
@@ -324,7 +341,7 @@
   <span class="md-ellipsis">
     
   
-  Run a Rust Patch in an audio callback
+  Rust audio callbacks
 
     
   </span>
@@ -332,6 +349,48 @@
   
 
       </a>
+      
+        
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#before-playback" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Before playback
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#during-playback" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        During playback
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
       
     </li>
   
@@ -743,6 +802,11 @@
                       
                     
                     
+                      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+                      <div class="md-sidebar-button__wrapper">
+                        <label class="md-sidebar-button" for="__toc"></label>
+                      </div>
+                    
                   
                   <div class="md-sidebar__inner">
                     
@@ -754,6 +818,36 @@
   
     
   
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#before-playback" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Before playback
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#during-playback" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        During playback
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
   
 </nav>
                   </div>
@@ -770,24 +864,34 @@
                   
 
 
-<h1 id="run-a-rust-patch-in-an-audio-callback">Run a Rust Patch in an audio callback<a class="headerlink" href="#run-a-rust-patch-in-an-audio-callback" title="Permanent link">&para;</a></h1>
-<p>Prepare each voice before playback. For a seconds-clock Patch named
-<code>patch</code>, this reserves room for eight pending deliveries and four exported
-events per call.</p>
+<h1 id="rust-audio-callbacks">Rust audio callbacks<a class="headerlink" href="#rust-audio-callbacks" title="Permanent link">&para;</a></h1>
+<p>An audio callback has until the next block is due to finish its work.
+At 48 kHz, a block of 48 frames gives you just one millisecond.
+To keep memory allocation out of that interval, give each voice its
+own state and reusable space for <a href="../patches/">Patch</a> results.</p>
+<h2 id="before-playback">Before playback<a class="headerlink" href="#before-playback" title="Permanent link">&para;</a></h2>
+<p>For a Patch timed in seconds, start the voice at time zero. Here we
+allow eight events waiting for delivery and four events to report in
+a single call.</p>
 <div class="language-rust highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="k">use</span><span class="w"> </span><span class="n">engelfo</span><span class="p">::{</span><span class="n">patch</span><span class="p">::</span><span class="n">Seconds</span><span class="p">,</span><span class="w"> </span><span class="n">time</span><span class="p">::</span><span class="n">Time</span><span class="p">};</span>
 </span><span id="__span-0-2"><a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>
 </span><span id="__span-0-3"><a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="kd">let</span><span class="w"> </span><span class="k">mut</span><span class="w"> </span><span class="n">state</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">patch</span><span class="p">.</span><span class="n">initial</span><span class="p">(</span><span class="n">Time</span><span class="p">::</span><span class="n">ZERO</span><span class="p">,</span><span class="w"> </span><span class="s">"voice"</span><span class="p">,</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="nb">None</span><span class="p">,</span><span class="w"> </span><span class="o">&amp;</span><span class="n">Seconds</span><span class="p">)</span><span class="o">?</span><span class="p">;</span>
 </span><span id="__span-0-4"><a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="kd">let</span><span class="w"> </span><span class="k">mut</span><span class="w"> </span><span class="n">storage</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">patch</span><span class="p">.</span><span class="n">prepare_storage</span><span class="p">(</span><span class="o">&amp;</span><span class="k">mut</span><span class="w"> </span><span class="n">state</span><span class="p">,</span><span class="w"> </span><span class="mi">8</span><span class="p">,</span><span class="w"> </span><span class="mi">4</span><span class="p">)</span><span class="o">?</span><span class="p">;</span>
 </span></code></pre></div>
-<p>In the callback, supply the current time and the next delivery time.
-Read the results before reusing the storage.</p>
+<h2 id="during-playback">During playback<a class="headerlink" href="#during-playback" title="Permanent link">&para;</a></h2>
+<p>Suppose you update the controls once per block. Pass the start of this
+block as <code>now</code> and the start of the next as <code>next_delivery</code>. A threshold
+crossing detected now can then trigger a change at the next block.</p>
 <div class="language-rust highlight"><pre><span></span><code><span id="__span-1-1"><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="n">patch</span><span class="p">.</span><span class="n">advance_into</span><span class="p">(</span><span class="o">&amp;</span><span class="k">mut</span><span class="w"> </span><span class="n">state</span><span class="p">,</span><span class="w"> </span><span class="n">now</span><span class="p">,</span><span class="w"> </span><span class="n">next_delivery</span><span class="p">,</span><span class="w"> </span><span class="o">&amp;</span><span class="n">Seconds</span><span class="p">,</span><span class="w"> </span><span class="o">&amp;</span><span class="k">mut</span><span class="w"> </span><span class="n">storage</span><span class="p">)</span><span class="o">?</span><span class="p">;</span>
 </span><span id="__span-1-2"><a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="kd">let</span><span class="w"> </span><span class="n">level</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">storage</span><span class="p">.</span><span class="n">values</span><span class="p">().</span><span class="n">next</span><span class="p">();</span>
 </span></code></pre></div>
-<p>Count every exported name when sizing the event buffer. If capacity runs
-out, state stays unchanged. Resize outside the callback and retry. Prepare
-again after restoring a JSON snapshot.</p>
-<p>To measure Patch performance on the playback machine, run
+<p>Here the first output controls the level. Read the values in output
+order and take any events from <code>storage.events()</code> before the next call
+replaces them.</p>
+<p>If the buffers fill up, the state stays unchanged. Increase capacity
+outside the callback before retrying. Count each exported name separately
+when one event goes to several outputs.</p>
+<p>To measure how much of your block time a Patch takes, run
 <code>cargo bench --locked --bench patch</code> from the repository root.</p>
 
 

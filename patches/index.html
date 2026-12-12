@@ -28,7 +28,7 @@
     
     
       
-        <title>Map a wave to a named output - envelfo</title>
+        <title>Patches - envelfo</title>
       
     
     
@@ -106,7 +106,7 @@
         <div class="md-header__topic" data-md-component="header-topic">
           <span class="md-ellipsis">
             
-              Map a wave to a named output
+              Patches
             
           </span>
         </div>
@@ -211,7 +211,7 @@
   <span class="md-ellipsis">
     
   
-  Fade in and release a note
+  Envelopes
 
     
   </span>
@@ -237,7 +237,7 @@
   <span class="md-ellipsis">
     
   
-  Sample a repeating wave
+  Low-frequency oscillators
 
     
   </span>
@@ -263,7 +263,7 @@
   <span class="md-ellipsis">
     
   
-  Send MIDI expression
+  MIDI expression
 
     
   </span>
@@ -291,6 +291,23 @@
         
       
       
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Patches
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
       <a href="././" class="md-nav__link md-nav__link--active">
         
   
@@ -298,7 +315,7 @@
   <span class="md-ellipsis">
     
   
-  Map a wave to a named output
+  Patches
 
     
   </span>
@@ -306,6 +323,37 @@
   
 
       </a>
+      
+        
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#reading-the-outputs" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Reading the outputs
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
       
     </li>
   
@@ -325,7 +373,7 @@
   <span class="md-ellipsis">
     
   
-  Run a Rust Patch in an audio callback
+  Rust audio callbacks
 
     
   </span>
@@ -743,6 +791,11 @@
                       
                     
                     
+                      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+                      <div class="md-sidebar-button__wrapper">
+                        <label class="md-sidebar-button" for="__toc"></label>
+                      </div>
+                    
                   
                   <div class="md-sidebar__inner">
                     
@@ -754,6 +807,25 @@
   
     
   
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#reading-the-outputs" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Reading the outputs
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
   
 </nav>
                   </div>
@@ -770,25 +842,42 @@
                   
 
 
-<h1 id="map-a-wave-to-a-named-output">Map a wave to a named output<a class="headerlink" href="#map-a-wave-to-a-named-output" title="Permanent link">&para;</a></h1>
-<p>The <a href="../midi/">MIDI example</a> takes an expression level from 0 to 1.
-Multiply the sine wave by 0.5 and add 0.5 to put it in that range.</p>
-<div class="language-pycon highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="gp">&gt;&gt;&gt; </span><span class="kn">from</span><span class="w"> </span><span class="nn">fractions</span><span class="w"> </span><span class="kn">import</span> <span class="n">Fraction</span>
-</span><span id="__span-0-2"><a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="gp">&gt;&gt;&gt; </span><span class="kn">from</span><span class="w"> </span><span class="nn">ufor.envelfo</span><span class="w"> </span><span class="kn">import</span> <span class="n">Affine</span><span class="p">,</span> <span class="n">LFO</span><span class="p">,</span> <span class="n">Patch</span>
-</span><span id="__span-0-3"><a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="gp">&gt;&gt;&gt; </span><span class="kn">from</span><span class="w"> </span><span class="nn">envelfo.patch</span><span class="w"> </span><span class="kn">import</span> <span class="n">initial_patch</span><span class="p">,</span> <span class="n">advance_patch</span>
-</span><span id="__span-0-4"><a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="gp">&gt;&gt;&gt; </span><span class="n">patch</span> <span class="o">=</span> <span class="n">Patch</span><span class="p">(</span><span class="n">envelfos</span><span class="o">=</span><span class="p">{</span><span class="s2">"wave"</span><span class="p">:</span> <span class="n">LFO</span><span class="p">(</span><span class="n">rate</span><span class="o">=</span><span class="mi">1</span><span class="p">),</span>
-</span><span id="__span-0-5"><a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a><span class="gp">... </span>                        <span class="s2">"level"</span><span class="p">:</span> <span class="n">Affine</span><span class="p">(</span><span class="nb">input</span><span class="o">=</span><span class="s2">"wave"</span><span class="p">,</span> <span class="n">scale</span><span class="o">=</span><span class="mf">0.5</span><span class="p">,</span> <span class="n">offset</span><span class="o">=</span><span class="mf">0.5</span><span class="p">)},</span>
-</span><span id="__span-0-6"><a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="gp">... </span>              <span class="n">outputs</span><span class="o">=</span><span class="p">{</span><span class="s2">"expression"</span><span class="p">:</span> <span class="s2">"level"</span><span class="p">})</span>
-</span><span id="__span-0-7"><a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="gp">&gt;&gt;&gt; </span><span class="n">state</span> <span class="o">=</span> <span class="n">initial_patch</span><span class="p">(</span><span class="n">patch</span><span class="p">,</span> <span class="n">Fraction</span><span class="p">(</span><span class="mi">0</span><span class="p">))</span>
-</span><span id="__span-0-8"><a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a><span class="gp">&gt;&gt;&gt; </span><span class="n">result</span> <span class="o">=</span> <span class="n">advance_patch</span><span class="p">(</span><span class="n">patch</span><span class="p">,</span> <span class="n">state</span><span class="p">,</span> <span class="n">Fraction</span><span class="p">(</span><span class="mi">0</span><span class="p">),</span> <span class="n">next_delivery</span><span class="o">=</span><span class="n">Fraction</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="mi">100</span><span class="p">))</span>
-</span><span id="__span-0-9"><a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a><span class="gp">&gt;&gt;&gt; </span><span class="n">result</span><span class="o">.</span><span class="n">values</span>
-</span><span id="__span-0-10"><a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a><span class="go">{'expression': 0.5}</span>
-</span><span id="__span-0-11"><a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a><span class="gp">&gt;&gt;&gt; </span><span class="n">state</span> <span class="o">=</span> <span class="n">result</span><span class="o">.</span><span class="n">state</span>
+<h1 id="patches">Patches<a class="headerlink" href="#patches" title="Permanent link">&para;</a></h1>
+<p>A Patch connects signals by name. Think of one LFO driving two controls.
+You might want the full wave for pitch, where negative values bend the
+note down, and a wave that stays positive for volume.</p>
+<p>Here we keep the original wave for pitch and make a second signal for
+<a href="../midi/">MIDI expression</a>. The default LFO runs from −1 to 1.
+Multiplying by 0.5 and adding 0.5 gives us a level from 0 to 1.</p>
+<div class="language-python highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">ufor.envelfo</span><span class="w"> </span><span class="kn">import</span> <span class="n">Affine</span><span class="p">,</span> <span class="n">LFO</span><span class="p">,</span> <span class="n">Patch</span>
+</span><span id="__span-0-2"><a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>
+</span><span id="__span-0-3"><a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="n">patch</span> <span class="o">=</span> <span class="n">Patch</span><span class="p">(</span>
+</span><span id="__span-0-4"><a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="n">envelfos</span><span class="o">=</span><span class="p">{</span>
+</span><span id="__span-0-5"><a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>        <span class="s2">"wave"</span><span class="p">:</span> <span class="n">LFO</span><span class="p">(</span><span class="n">rate</span><span class="o">=</span><span class="mi">1</span><span class="p">),</span>
+</span><span id="__span-0-6"><a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>        <span class="s2">"level"</span><span class="p">:</span> <span class="n">Affine</span><span class="p">(</span><span class="nb">input</span><span class="o">=</span><span class="s2">"wave"</span><span class="p">,</span> <span class="n">scale</span><span class="o">=</span><span class="mf">0.5</span><span class="p">,</span> <span class="n">offset</span><span class="o">=</span><span class="mf">0.5</span><span class="p">),</span>
+</span><span id="__span-0-7"><a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="p">},</span>
+</span><span id="__span-0-8"><a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>    <span class="n">outputs</span><span class="o">=</span><span class="p">{</span><span class="s2">"pitch"</span><span class="p">:</span> <span class="s2">"wave"</span><span class="p">,</span> <span class="s2">"expression"</span><span class="p">:</span> <span class="s2">"level"</span><span class="p">},</span>
+</span><span id="__span-0-9"><a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a><span class="p">)</span>
 </span></code></pre></div>
-<p>Use host seconds. Set <code>next_delivery</code> to the next time your program can
-deliver a detected threshold crossing. Here that is 10 ms later.</p>
-<p>Keep the returned state for the next observation. Pass <code>result.values</code>
-directly to the <a href="../midi/">MIDI mapper</a>.</p>
+<p>The connection is <code>input="wave"</code>. Both outputs now follow the same
+oscillator. Change its speed and they stay in step.</p>
+<h2 id="reading-the-outputs">Reading the outputs<a class="headerlink" href="#reading-the-outputs" title="Permanent link">&para;</a></h2>
+<p>Your program decides when to read the Patch. Here it reads both
+outputs at time zero and can deliver any new threshold events on
+the next tick, 10 milliseconds later.</p>
+<div class="language-python highlight"><pre><span></span><code><span id="__span-1-1"><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">fractions</span><span class="w"> </span><span class="kn">import</span> <span class="n">Fraction</span>
+</span><span id="__span-1-2"><a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>
+</span><span id="__span-1-3"><a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a><span class="kn">from</span><span class="w"> </span><span class="nn">envelfo.patch</span><span class="w"> </span><span class="kn">import</span> <span class="n">advance_patch</span><span class="p">,</span> <span class="n">initial_patch</span>
+</span><span id="__span-1-4"><a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a>
+</span><span id="__span-1-5"><a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a><span class="n">tick</span> <span class="o">=</span> <span class="n">Fraction</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="mi">100</span><span class="p">)</span>
+</span><span id="__span-1-6"><a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a><span class="n">state</span> <span class="o">=</span> <span class="n">initial_patch</span><span class="p">(</span><span class="n">patch</span><span class="p">,</span> <span class="n">Fraction</span><span class="p">(</span><span class="mi">0</span><span class="p">))</span>
+</span><span id="__span-1-7"><a id="__codelineno-1-7" name="__codelineno-1-7" href="#__codelineno-1-7"></a><span class="n">result</span> <span class="o">=</span> <span class="n">advance_patch</span><span class="p">(</span><span class="n">patch</span><span class="p">,</span> <span class="n">state</span><span class="p">,</span> <span class="n">Fraction</span><span class="p">(</span><span class="mi">0</span><span class="p">),</span> <span class="n">next_delivery</span><span class="o">=</span><span class="n">tick</span><span class="p">)</span>
+</span><span id="__span-1-8"><a id="__codelineno-1-8" name="__codelineno-1-8" href="#__codelineno-1-8"></a><span class="nb">print</span><span class="p">(</span><span class="n">result</span><span class="o">.</span><span class="n">values</span><span class="p">)</span>  <span class="c1"># {'pitch': 0.0, 'expression': 0.5}</span>
+</span><span id="__span-1-9"><a id="__codelineno-1-9" name="__codelineno-1-9" href="#__codelineno-1-9"></a><span class="n">state</span> <span class="o">=</span> <span class="n">result</span><span class="o">.</span><span class="n">state</span>
+</span></code></pre></div>
+<p>Keep the returned state for the next tick. A quarter second into the
+cycle, both outputs reach 1. Three quarters in, pitch reaches −1
+and expression reaches 0.</p>
 
 
 
