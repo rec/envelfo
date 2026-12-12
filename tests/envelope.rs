@@ -488,3 +488,26 @@ fn marker(name: &str, position: Time) -> Marker {
 fn t(n: i64, d: i64) -> Time {
     Time::new(n, d).unwrap()
 }
+
+#[test]
+fn changing_wait_segments_rejects_the_saved_cursor() {
+    let wait = Segment {
+        duration: None,
+        ..segment(Time::ZERO, 0.0)
+    };
+    let mut body = Envelope::new(0.0, vec![wait.clone(), wait, segment(Time::ONE, 1.0)]).unwrap();
+    let mut state = body.initial(Time::ZERO).unwrap();
+    for ordinal in 0..2 {
+        body.command(&mut state, Time::ZERO, ordinal, EnvelopeCommand::Advance)
+            .unwrap();
+    }
+    let saved = state.clone();
+    body.segments.truncate(1);
+    assert!(body.value(&state, Time::ONE).is_err());
+    assert!(body.complete_at(&state).is_err());
+    assert!(
+        body.command(&mut state, Time::ONE, 0, EnvelopeCommand::Advance)
+            .is_err()
+    );
+    assert_eq!(state, saved);
+}

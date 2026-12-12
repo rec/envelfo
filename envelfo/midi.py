@@ -3,6 +3,7 @@
 The host owns Patch advancement, observation cadence, transport and delivery.
 """
 
+from collections.abc import Iterator
 from fractions import Fraction
 from math import isfinite
 from typing import Literal, Self
@@ -100,7 +101,7 @@ class Mapper:
                 raise ValueError(
                     'byte rate and burst must be positive signed-64-bit integers'
                 )
-        destinations = [_destination(m.target) for m in mappings]
+        destinations = [d for m in mappings for d in _destinations(m.target)]
         if len(set(destinations)) != len(destinations):
             raise ValueError('MIDI destinations must be distinct')
         initial_bytes = sum(_wire_bytes(_message(m.target, 0)) for m in mappings)
@@ -196,15 +197,15 @@ def _value_limit(target: CCTarget | FineCCTarget | RpnTarget | NrpnTarget) -> in
     )
 
 
-def _destination(
+def _destinations(
     target: CCTarget | FineCCTarget | RpnTarget | NrpnTarget,
-) -> tuple[str, int, int]:
-    number = (
-        target.controller
-        if isinstance(target, CCTarget | FineCCTarget)
-        else target.parameter
-    )
-    return target.kind, target.channel, number
+) -> Iterator[tuple[str, int, int]]:
+    if isinstance(target, (CCTarget, FineCCTarget)):
+        yield 'cc', target.channel, target.controller
+        if isinstance(target, FineCCTarget):
+            yield 'cc', target.channel, target.controller + 32
+    else:
+        yield target.kind, target.channel, target.parameter
 
 
 def _message(

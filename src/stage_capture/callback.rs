@@ -1,4 +1,4 @@
-//! Callback-timed envelope stages with binary32 elapsed time and level.
+//! Callback-timed stages with binary32 levels and a clock that advances past rounding stalls.
 
 use super::{Phase, PreparedStage, Stage, prepare_phase};
 use crate::lfo::Value;
@@ -77,7 +77,7 @@ pub fn queued_control_value(
 pub struct CallbackEnvelopeState {
     phase: Phase,
     index: usize,
-    elapsed: f32,
+    elapsed: f64,
     entry: f32,
     value: f32,
     duration: f32,
@@ -162,6 +162,18 @@ impl CallbackEnvelope {
         release: bool,
         mut observe: impl FnMut(usize, u32) -> Result<f32, Error>,
     ) -> Result<Value, Error> {
+        let count = self.parts(state.phase).len();
+        if state.index > count
+            || (state.index == count && (state.phase != Phase::Release || state.value != 0.0))
+            || (!state.started && *state != self.start())
+            || !(0.0..=f64::from(f32::MAX)).contains(&state.elapsed)
+            || !(0.0..=f32::MAX).contains(&state.duration)
+            || [state.entry, state.value, state.target]
+                .iter()
+                .any(|v| !(0.0..=1.0).contains(v))
+        {
+            return Err(Error::InvalidDefinition("Invalid callback envelope state"));
+        }
         let mut next = *state;
         if release && next.phase == Phase::On {
             next.phase = Phase::Release;
@@ -183,16 +195,23 @@ impl CallbackEnvelope {
         let stages = self.parts(next.phase);
         while let Some(stage) = stages.get(next.index) {
             let sustained = next.phase == Phase::On && next.index + 1 == stages.len();
-            if sustained || next.elapsed < next.duration {
-                next.elapsed += self.period;
-                let progress = next.elapsed * (1.0 / next.duration);
+            if sustained || next.elapsed < f64::from(next.duration) {
+                // Keep binary32 rounding until it can no longer advance the clock.
+                let rounded = next.elapsed as f32;
+                let elapsed = rounded + self.period;
+                next.elapsed = if elapsed == rounded {
+                    (next.elapsed + f64::from(self.period)).max(next.elapsed.next_up())
+                } else {
+                    f64::from(elapsed)
+                };
+                let progress = next.elapsed as f32 * (1.0 / next.duration);
                 let shaped = curve_progress(stage, progress);
                 next.value = next.entry + shaped * (next.target - next.entry);
                 *state = next;
                 return Ok(Value {
                     value: f64::from(next.value),
                     weight: 1.0,
-                    status: if sustained && next.elapsed >= next.duration {
+                    status: if sustained && next.elapsed >= f64::from(next.duration) {
                         Status::Held
                     } else {
                         Status::Running
@@ -239,18 +258,18 @@ impl CallbackEnvelope {
         observe: &mut impl FnMut(usize, u32) -> Result<f32, Error>,
     ) -> Result<(), Error> {
         if let Some(stage) = self.parts(state.phase).get(state.index) {
-            let mut duration = stage.frames.as_f64() as f32;
+            let mut duration = stage.duration.as_f64() as f32;
             let mut target = stage.segment.to as f32;
             for depth in &stage.depths {
                 let value = observe(depth.source, offset)?;
                 if !(0.0..=1.0).contains(&value) {
                     return Err(Error::InvalidSignal);
                 }
-                duration += value * depth.frames.as_f64() as f32;
+                duration += value * depth.duration.as_f64() as f32;
                 target += value * depth.target as f32;
             }
-            state.duration = duration;
-            state.target = target;
+            state.duration = duration.max(0.0);
+            state.target = target.clamp(0.0, 1.0);
         }
         Ok(())
     }

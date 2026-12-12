@@ -66,10 +66,13 @@ class AudioLFO:
             shape = -4.0 * centered * (1.0 - abs(centered))
         elif self._shape == Waveform.square:
             shape = 1.0 if phase < self._duty else -1.0
-        elif phase < self._duty:
-            shape = 2.0 * (phase / self._duty) - 1.0
+        elif self._shape == Waveform.triangle:
+            if phase < self._duty:
+                shape = 2.0 * (phase / self._duty) - 1.0
+            else:
+                shape = 2.0 * ((1.0 - phase) / (1.0 - self._duty)) - 1.0
         else:
-            shape = 2.0 * ((1.0 - phase) / (1.0 - self._duty)) - 1.0
+            raise ValueError(f'Unsupported audio LFO waveform: {self._shape}')
 
         elapsed = float(self._age_frames) / self._sample_rate - self._delay
         weight = 0.0 if elapsed < 0 else 1.0

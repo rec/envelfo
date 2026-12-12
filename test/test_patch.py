@@ -513,3 +513,12 @@ def test_command_events_keep_their_host_timestamp_while_beats_are_stopped() -> N
     )
     assert after.values['value'] != before.values['value']
     assert not after.state.pending
+
+
+def test_command_budget_includes_work_before_and_at_the_command() -> None:
+    body = clock_patch()
+    state = patch.initial_patch(body, Fraction(0))
+    command = envelfo.EnvelfoEvent(at=Fraction(8193, 4), ordinal=0, action='sample')
+    with pytest.raises(ValueError, match='event capacity'):
+        patch.patch_event(body, state, 'held', command)
+    assert not state.pending

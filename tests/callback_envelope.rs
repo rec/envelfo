@@ -9,6 +9,65 @@ use engelfo::time::Time;
 mod allocations;
 use allocations::ALLOCATIONS;
 
+#[cfg(feature = "snapshots")]
+#[test]
+fn restored_release_advances_past_binary32_limit_and_rejects_bad_indices() {
+    let envelope = CallbackEnvelope::prepare(
+        vec![stage(Time::ONE, 1.0)],
+        vec![stage(Time::from_integer(600), 0.0)],
+        48000,
+        false,
+    )
+    .unwrap();
+    let mut saved = serde_json::json!({
+        "phase": "release", "index": 0, "started": true, "elapsed": 512.0,
+        "duration": 512.0000610351562, "entry": 1.0, "value": 0.0, "target": 0.0
+    });
+    let mut state = serde_json::from_value(saved.clone()).unwrap();
+    for offset in 0..3 {
+        envelope.sample(&mut state, offset, false, &[]).unwrap();
+    }
+    for offset in 3..5 {
+        assert_eq!(
+            envelope
+                .sample(&mut state, offset, false, &[])
+                .unwrap()
+                .status,
+            engelfo::Status::Complete
+        );
+    }
+    for (phase, index) in [("on", 1), ("release", 2)] {
+        saved["phase"] = phase.into();
+        saved["index"] = index.into();
+        let mut bad = serde_json::from_value(saved.clone()).unwrap();
+        assert!(envelope.sample(&mut bad, 0, false, &[]).is_err());
+    }
+}
+
+#[test]
+fn cancelled_duration_enters_next_stage_at_the_target() {
+    let mut attack = stage(Time::new(7, 10).unwrap(), 1.0);
+    for (source, numerator) in [(0, -4), (1, -3)] {
+        attack.controls.push(ControlDepth {
+            source,
+            duration_seconds: Time::new(numerator, 10).unwrap(),
+            target: 0.0,
+        });
+    }
+    let envelope = CallbackEnvelope::prepare(
+        vec![attack, stage(Time::ONE, 0.0)],
+        vec![stage(Time::ONE, 0.0)],
+        16,
+        false,
+    )
+    .unwrap();
+    let controls = [CallbackControl::new(1.0, &[]).unwrap(); 2];
+    let value = envelope
+        .sample(&mut envelope.start(), 0, false, &controls)
+        .unwrap();
+    assert!((value.value - 15.0 / 16.0).abs() < 1e-7);
+}
+
 #[test]
 fn callback_control_keeps_the_held_value_at_zero_and_uses_queued_events_at_refresh() {
     let events = [

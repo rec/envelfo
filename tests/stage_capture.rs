@@ -56,6 +56,7 @@ fn dynamic_controls_preserve_refresh_across_partitions_and_release() {
             previous = frame;
         }
         let settled = envelope.settle(initial, 19, observe).unwrap();
+        assert!(envelope.value(settled, 18).is_err());
         for state in [initial, settled] {
             let state = envelope.note_off(state, 19, |_, _| Ok(0.0)).unwrap();
             assert_eq!(envelope.value(state, 19).unwrap().value, 0.05859375);
@@ -256,4 +257,25 @@ fn seconds(value: &Value) -> Time {
         .unwrap()
         .parse()
         .unwrap()
+}
+
+#[test]
+fn late_sustain_needs_only_two_refreshes_and_preserves_previous_level() {
+    let fixture: Value =
+        serde_json::from_str(include_str!("../conformance/dynamic-stage-envelope.json")).unwrap();
+    let envelope = prepare(&fixture["definition"], 16);
+    let initial = envelope.start(3, |_, _| Ok(0.0)).unwrap();
+    let held = envelope.settle(initial, 83, |_, _| Ok(0.0)).unwrap();
+    let at = 172_800_003;
+    let mut reads = Vec::new();
+    let state = envelope
+        .settle(held, at, |_, frame| {
+            reads.push(frame);
+            Ok(f64::from(frame == at))
+        })
+        .unwrap();
+    assert_eq!(reads, [at - 16, at]);
+    assert_eq!(envelope.value(state, at).unwrap().value, 0.75);
+    let release = envelope.note_off(state, at, |_, _| Ok(0.0)).unwrap();
+    assert_eq!(envelope.value(release, at).unwrap().value, 0.5);
 }

@@ -66,7 +66,7 @@ impl StageEntryState {
         self.phase
     }
 
-    /// The next boundary, absent at the terminal held or completed level.
+    /// Captured ramp end. Use StageEntryEnvelope::next_boundary for scheduling.
     pub fn end_frame(self) -> Option<i64> {
         self.end_frame
     }
@@ -75,14 +75,14 @@ impl StageEntryState {
 #[derive(Clone, Debug, PartialEq)]
 struct PreparedDepth {
     source: usize,
-    frames: Time,
+    duration: Time,
     target: f64,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 struct PreparedStage {
     segment: Segment,
-    frames: Time,
+    duration: Time,
     depths: Vec<PreparedDepth>,
 }
 
@@ -150,7 +150,8 @@ impl StageEntryEnvelope {
         self.settle(state, frame, observe)
     }
 
-    /// Capture stages through frame, reading controls at each actual boundary.
+    /// Capture through frame. A sustained stage needs at most the last two
+    /// control refreshes. Use next_boundary to bound work on earlier stages.
     pub fn settle(
         &self,
         mut state: StageEntryState,
@@ -222,7 +223,10 @@ impl StageEntryEnvelope {
     /// Observe within the captured span or after its settled terminal level.
     pub fn value(&self, state: StageEntryState, frame: i64) -> Result<Value, Error> {
         self.validate_state(state)?;
-        if frame < state.entry_frame || self.next_boundary(state).is_some_and(|end| frame >= end) {
+        if frame < state.entry_frame
+            || (self.dynamic && frame < state.at)
+            || self.next_boundary(state).is_some_and(|end| frame >= end)
+        {
             return Err(Error::Unsupported(
                 "Settle the envelope before observing a different stage",
             ));
@@ -283,6 +287,12 @@ impl StageEntryEnvelope {
         observe: &mut impl FnMut(usize, i64) -> Result<f64, Error>,
     ) -> Result<StageEntryState, Error> {
         while let Some(boundary) = self.next_boundary(state).filter(|at| *at <= frame) {
+            // Sustain cannot transition. Its last two captures determine both
+            // the requested sample and the preceding sample used for note-off.
+            if self.sustained(state) && frame - boundary >= 32 {
+                state.at = frame - (frame - boundary) % 16 - 32;
+                continue;
+            }
             let previous = if boundary > state.at {
                 Some(self.value(state, boundary - 1)?.value)
             } else {
@@ -387,8 +397,8 @@ impl PreparedStage {
         frame: i64,
         observe: &mut impl FnMut(usize, i64) -> Result<f64, Error>,
     ) -> Result<(i64, f64), Error> {
-        let mut exact = Some(self.frames);
-        let mut frames = self.frames.as_f64();
+        let mut exact = Some(self.duration);
+        let mut frames = self.duration.as_f64();
         let mut target = self.segment.to;
         for depth in &self.depths {
             let control = observe(depth.source, frame)?;
@@ -396,10 +406,10 @@ impl PreparedStage {
                 return Err(Error::InvalidSignal);
             }
             target += depth.target * control;
-            frames += depth.frames.as_f64() * control;
-            if control != 0.0 && depth.frames != Time::ZERO {
+            frames += depth.duration.as_f64() * control;
+            if control != 0.0 && depth.duration != Time::ZERO {
                 exact = if control == 1.0 {
-                    exact.and_then(|total| total.checked_add(depth.frames).ok())
+                    exact.and_then(|total| total.checked_add(depth.duration).ok())
                 } else {
                     None
                 };
@@ -460,7 +470,7 @@ fn prepare_phase(parts: Vec<Stage>, rate: Time) -> Result<Vec<PreparedStage>, Er
             high += target.max(0.0);
             depths.push(PreparedDepth {
                 source,
-                frames,
+                duration: frames,
                 target,
             });
         }
@@ -474,7 +484,7 @@ fn prepare_phase(parts: Vec<Stage>, rate: Time) -> Result<Vec<PreparedStage>, Er
             .ok_or(Error::Overflow)?;
         prepared.push(PreparedStage {
             segment,
-            frames,
+            duration: frames,
             depths,
         });
     }

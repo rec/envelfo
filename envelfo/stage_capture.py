@@ -10,7 +10,8 @@ from pydantic import Field, model_validator
 from ufor import envelope, number
 from ufor.base import Model, UnitInterval
 from ufor.envelfo import EnvelfoValue, Envelope
-from ufor.segments import Segment
+
+from ._stage_preparation import PreparedStage, binary64, prepare_stages
 
 
 class StageEntryState(Model):
@@ -52,26 +53,12 @@ class StageEntryState(Model):
 
 
 @dataclass(frozen=True)
-class _ControlDepth:
-    name: str
-    frames: Fraction
-    target: float
-
-
-@dataclass(frozen=True)
-class _Stage:
-    segment: Segment
-    frames: Fraction
-    depths: tuple[_ControlDepth, ...]
-
-
-@dataclass(frozen=True)
 class StageEntryEnvelope:
     """Prepared forward envelope with captures independent of render blocks."""
 
     _initial: float
-    _on: tuple[_Stage, ...]
-    _release: tuple[_Stage, ...]
+    _on: tuple[PreparedStage, ...]
+    _release: tuple[PreparedStage, ...]
     _dynamic: bool
 
     @classmethod
@@ -80,7 +67,7 @@ class StageEntryEnvelope:
             raise ValueError('Stage capture requires a positive integer sample rate')
         if not definition.stage_controls or not isinstance(definition.initial, float):
             raise ValueError('Stage capture requires a controlled envelope')
-        on, release = _prepare_stages(definition, sample_rate)
+        on, release = prepare_stages(definition, sample_rate)
         return cls(definition.initial, on, release, definition.dynamic_stage_controls)
 
     def start(
@@ -99,7 +86,7 @@ class StageEntryEnvelope:
     def settle(
         self, state: StageEntryState, frame: int, observe: Callable[[str, int], float]
     ) -> StageEntryState:
-        """Capture stages through frame, reading controls at each actual boundary."""
+        """Capture through frame, skipping superseded sustain refreshes."""
         self._validate_state(state)
         if type(frame) is not int or not state.at <= frame <= number.MAX_INTEGER:
             raise ValueError(
@@ -153,6 +140,7 @@ class StageEntryEnvelope:
         if (
             type(frame) is not int
             or not state.entry_frame <= frame <= number.MAX_INTEGER
+            or (self._dynamic and frame < state.at)
             or (boundary is not None and frame >= boundary)
         ):
             raise ValueError('Settle the envelope before observing a different stage')
@@ -176,7 +164,7 @@ class StageEntryEnvelope:
             status='running',
         )
 
-    def _validate_state(self, state: StageEntryState) -> tuple[_Stage, ...]:
+    def _validate_state(self, state: StageEntryState) -> tuple[PreparedStage, ...]:
         stages = self._on if state.phase == 'on' else self._release
         if (state.onset is not None) != self._dynamic:
             raise ValueError('Envelope state has a different stage capture mode')
@@ -201,6 +189,12 @@ class StageEntryEnvelope:
                         update={'at': frame, 'previous_level': level}
                     )
                 return state
+            # Only the last two sustain captures can affect this sample and
+            # the previous level used for note-off. Earlier stages may transition.
+            if self._sustained(state) and frame - boundary >= 32:
+                last = frame - (frame - boundary) % 16
+                state = state.model_copy(update={'at': last - 32})
+                continue
             previous = state.previous_level
             if boundary > state.at:
                 previous = self.value(state, boundary - 1).value
@@ -277,68 +271,23 @@ class StageEntryEnvelope:
         )
 
 
-def _prepare_stages(
-    definition: Envelope, sample_rate: int
-) -> tuple[tuple[_Stage, ...], tuple[_Stage, ...]]:
-    controls = {(c.phase, c.segment_index): c for c in definition.stage_controls}
-    phases: list[tuple[_Stage, ...]] = []
-    for phase, parts in (
-        ('on', definition.segments),
-        ('release', definition.release),
-    ):
-        stages = []
-        total_frames = 0
-        for index, segment in enumerate(parts):
-            assert isinstance(segment, Segment)
-            frames = number.checked_multiply(segment.duration, sample_rate)
-            depths = ()
-            if (control := controls.get((phase, index))) is not None:
-                depths = tuple(
-                    _ControlDepth(
-                        name,
-                        number.checked_multiply(
-                            control.duration_depths.get(name, Fraction(0)),
-                            sample_rate,
-                        ),
-                        control.target_depths.get(name, 0.0),
-                    )
-                    for name in sorted(
-                        control.duration_depths.keys() | control.target_depths.keys()
-                    )
-                )
-            minimum = maximum = frames
-            for depth in depths:
-                if depth.frames < 0:
-                    minimum = number.checked_add(minimum, depth.frames)
-                elif depth.frames > 0:
-                    maximum = number.checked_add(maximum, depth.frames)
-            if minimum < 0:
-                raise ValueError('Stage capture requires nonnegative durations')
-            total_frames += ceil(maximum)
-            if total_frames > number.MAX_INTEGER:
-                raise ValueError('Stage capture exceeds the frame range')
-            stages.append(_Stage(segment.model_copy(deep=True), frames, depths))
-        phases.append(tuple(stages))
-    return phases[0], phases[1]
-
-
 def _capture(
-    stage: _Stage, frame: int, observe: Callable[[str, int], float]
+    stage: PreparedStage, frame: int, observe: Callable[[str, int], float]
 ) -> tuple[int, float]:
-    exact: Fraction | None = stage.frames
-    frames = _binary64(stage.frames)
+    exact: Fraction | None = stage.duration
+    frames = binary64(stage.duration)
     target = float(stage.segment.to)
     for depth in stage.depths:
         control = observe(depth.name, frame)
         if not 0 <= control <= 1:
             raise ValueError('Stage capture requires normalized controls in [0, 1]')
         target += depth.target * control
-        frames += _binary64(depth.frames) * control
-        if exact is None or control == 0 or not depth.frames:
+        frames += binary64(depth.duration) * control
+        if exact is None or control == 0 or not depth.duration:
             continue
         if control == 1:
             try:
-                exact = number.checked_add(exact, depth.frames)
+                exact = number.checked_add(exact, depth.duration)
             except ValueError:
                 exact = None
         else:
@@ -346,7 +295,3 @@ def _capture(
     return ceil(exact if exact is not None else max(0.0, frames)), min(
         1.0, max(0.0, target)
     )
-
-
-def _binary64(value: Fraction) -> float:
-    return float(value.numerator) / float(value.denominator)

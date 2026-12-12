@@ -1,4 +1,4 @@
-"""Callback-timed envelope stages with binary32 elapsed time and level."""
+"""Callback-timed stages with binary32 levels and extended elapsed time."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ from bisect import bisect_left, bisect_right
 from collections.abc import Mapping
 from dataclasses import dataclass
 from itertools import pairwise
+from math import nextafter
 from struct import Struct
 from typing import Literal, Self
 
@@ -14,10 +15,11 @@ from ufor import number
 from ufor.base import Model
 from ufor.envelfo import EnvelfoValue, Envelope
 
-from .stage_capture import _binary64, _prepare_stages
+from ._stage_preparation import binary64, prepare_stages
 
 _REFRESH_FRAMES = 16
 _LAST_KNOT = 127
+_MAX_SINGLE = 3.4028234663852886e38
 _FLOAT = Struct('=f')
 
 
@@ -51,11 +53,11 @@ class CallbackControl:
 class CallbackEnvelopeState(Model, frozen=True):
     phase: Literal['on', 'release'] = 'on'
     index: int = Field(default=0, ge=0, strict=True)
-    elapsed: float = Field(default=0, ge=0, allow_inf_nan=False)
-    entry: float = Field(default=0, allow_inf_nan=False)
-    value: float = Field(default=0, allow_inf_nan=False)
-    duration: float = Field(default=0, allow_inf_nan=False)
-    target: float = Field(default=0, allow_inf_nan=False)
+    elapsed: float = Field(default=0, ge=0, le=_MAX_SINGLE)
+    entry: float = Field(default=0, ge=0, le=1)
+    value: float = Field(default=0, ge=0, le=1)
+    duration: float = Field(default=0, ge=0, le=_MAX_SINGLE)
+    target: float = Field(default=0, ge=0, le=1)
     started: bool = False
 
 
@@ -82,7 +84,7 @@ class CallbackEnvelope:
             raise ValueError('Invalid callback envelope')
         phases: list[tuple[_Stage, ...]] = []
         # A unit rate retains exact seconds through stage validation.
-        for phase in _prepare_stages(definition, 1):
+        for phase in prepare_stages(definition, 1):
             stages = []
             for stage in phase:
                 segment = stage.segment
@@ -95,14 +97,14 @@ class CallbackEnvelope:
                 ):
                     raise ValueError('Callback envelope requires bound 7-bit controls')
                 depths = tuple(
-                    (d.name, _single(_binary64(d.frames)), _single(d.target))
+                    (d.name, _single(binary64(d.duration)), _single(d.target))
                     for d in sorted(
                         stage.depths, key=lambda d: controller_numbers[d.name]
                     )
                 )
                 stages.append(
                     _Stage(
-                        _single(_binary64(stage.frames)),
+                        _single(binary64(stage.duration)),
                         _single(float(segment.to)),
                         _LINEAR
                         if points is None
@@ -131,6 +133,13 @@ class CallbackEnvelope:
         """Advance one sample at its offset in the supplied callback."""
         if type(offset) is not int or offset < 0:
             raise ValueError('Invalid envelope callback offset')
+        count = len(self._on if state.phase == 'on' else self._release)
+        if (
+            not 0 <= state.index <= count
+            or (state.index == count and (state.phase != 'release' or state.value != 0))
+            or (not state.started and state != self.start())
+        ):
+            raise ValueError('Invalid callback envelope state')
         if release and state.phase == 'on':
             state = self._enter(state, 'release', 0, state.value, controls)
         elif not state.started:
@@ -144,10 +153,17 @@ class CallbackEnvelope:
         while state.index < len(stages):
             sustained = state.phase == 'on' and state.index + 1 == len(stages)
             if sustained or state.elapsed < state.duration:
-                elapsed = _single(state.elapsed + self._period)
+                # Preserve binary32 timing until a sample no longer advances it.
+                rounded = _single(state.elapsed)
+                elapsed = _single(rounded + self._period)
+                if elapsed == rounded:
+                    elapsed = state.elapsed + self._period
+                    if elapsed == state.elapsed:
+                        elapsed = nextafter(state.elapsed, float('inf'))
+                # Far beyond the last knot even the reciprocal can overflow.
                 progress = (
-                    _single(elapsed * _single(1 / state.duration))
-                    if state.duration
+                    _single(_single(elapsed) * _single(1 / state.duration))
+                    if elapsed < 2 * state.duration
                     else 1.0
                 )
                 shaped = _curve_progress(stages[state.index].points, progress)
@@ -202,7 +218,12 @@ class CallbackEnvelope:
             value = controls[name].value(offset)
             duration = _single(duration + _single(value * duration_depth))
             target = _single(target + _single(value * target_depth))
-        return state.model_copy(update={'duration': duration, 'target': target})
+        return state.model_copy(
+            update={
+                'duration': max(0.0, duration),
+                'target': min(1.0, max(0.0, target)),
+            }
+        )
 
 
 @dataclass(frozen=True)

@@ -157,10 +157,11 @@ impl Mapper {
             ));
         }
         let mut initial_bytes = 0usize;
-        for (i, mapping) in mappings.iter().enumerate() {
-            if mappings[..i]
-                .iter()
-                .any(|m| m.target.destination() == mapping.target.destination())
+        let mut destinations = std::collections::BTreeSet::new();
+        for mapping in &mappings {
+            if !destinations.insert(mapping.target.destination())
+                || matches!(mapping.target, Target::ControlChange14 { channel, controller }
+                    if !destinations.insert((0, channel, u16::from(controller) + 32)))
             {
                 return Err(Error::Invalid("MIDI destinations must be distinct"));
             }
@@ -342,7 +343,7 @@ impl Target {
             Self::ControlChange14 {
                 channel,
                 controller,
-            } => (1, channel, u16::from(controller)),
+            } => (0, channel, u16::from(controller)),
             Self::Rpn {
                 channel, parameter, ..
             } => (2, channel, parameter),

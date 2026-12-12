@@ -58,6 +58,8 @@ def test_dynamic_controls_preserve_refresh_across_partitions_and_release(
     # Note-off takes the prior sample even when the frame has already settled.
     before = envelope.start(onset, observe)
     after = envelope.settle(before, 19, observe)
+    with pytest.raises(ValueError, match='Settle'):
+        envelope.value(after, 18)
     for state in (before, after):
         state = envelope.note_off(state, 19, lambda *_: 0.0)
         assert envelope.value(state, 19).value == 0.05859375
@@ -129,3 +131,23 @@ def test_stage_capture_ceil_follows_exact_boundary_and_fractional_weights(
     if state.end_frame is None:
         assert envelope.value(state, 0).status == 'held'
         assert envelope.value(state, 0).value == 0.5
+
+
+def test_late_sustain_preserves_the_previous_level_with_two_refreshes() -> None:
+    envelope = StageEntryEnvelope.prepare(
+        Envelope.model_validate(DYNAMIC['definition']), 16
+    )
+    at = 172_800_003
+    reads: list[int] = []
+
+    def observe(name: str, frame: int) -> float:
+        reads.append(frame)
+        return float(name == 'tail' and frame == at)
+
+    held = envelope.settle(envelope.start(3, observe), 83, observe)
+    reads.clear()
+    state = envelope.settle(held, at, observe)
+    assert reads == [at - 16, at]
+    assert envelope.value(state, at).value == 0.75
+    release = envelope.note_off(state, at, observe)
+    assert envelope.value(release, at).value == 0.5

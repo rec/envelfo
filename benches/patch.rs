@@ -14,6 +14,7 @@ use engelfo::patch::{
 };
 use engelfo::sample_hold::SampleHold;
 use engelfo::signal::Operator;
+use engelfo::stage_capture;
 use engelfo::stages::{Body, Stage, Stages};
 use engelfo::time::Time;
 
@@ -27,6 +28,8 @@ const ITERATIONS: usize = 4000;
 
 fn main() {
     benchmark_due_burst();
+    benchmark_voices();
+    benchmark_late_sustain();
     println!("workload\tmedian_ns/op\tmin_ns/op\tmax_ns/op\talloc+realloc/op\trequested_bytes/op");
     measure("scalar-lfo", || {
         let body = wave();
@@ -59,6 +62,81 @@ fn main() {
             }
         });
     }
+}
+
+fn benchmark_voices() {
+    let mut body = fanout(1.0);
+    body.children.truncate(2);
+    body.connections.truncate(1);
+    body.connections[0].delay = Time::ZERO;
+    for count in [1, 16, 64] {
+        BYTES.store(0, Ordering::Relaxed);
+        COUNTING.store(true, Ordering::Relaxed);
+        let mut voices: Vec<_> = (0..count)
+            .map(|seed| {
+                let mut state = body
+                    .initial(Time::ZERO, "voice", seed, None, &Seconds)
+                    .unwrap();
+                let storage = body.prepare_storage(&mut state, 1, 0).unwrap();
+                (state, storage)
+            })
+            .collect();
+        COUNTING.store(false, Ordering::Relaxed);
+        let bytes = BYTES.load(Ordering::Relaxed);
+        let start = Instant::now();
+        for tick in 1..=ITERATIONS {
+            for (state, storage) in &mut voices {
+                body.advance_into(state, time(tick), time(tick + 1), &Seconds, storage)
+                    .unwrap();
+                black_box(storage.values().next());
+            }
+        }
+        println!(
+            "{count} prepared voices: {bytes} bytes requested, {} ns/batch",
+            start.elapsed().as_nanos() / ITERATIONS as u128
+        );
+    }
+}
+
+fn benchmark_late_sustain() {
+    let stage = |to, controls| stage_capture::Stage {
+        segment: Segment {
+            duration: Some(Time::ONE),
+            to,
+            curve: 0.0,
+            progress_table: None,
+            approach: None,
+        },
+        controls,
+    };
+    let envelope = stage_capture::StageEntryEnvelope::prepare_controlled(
+        0.0,
+        vec![stage(
+            0.5,
+            vec![stage_capture::ControlDepth {
+                source: 0,
+                duration_seconds: Time::ZERO,
+                target: 0.5,
+            }],
+        )],
+        vec![stage(0.0, vec![])],
+        48000,
+        true,
+    )
+    .unwrap();
+    let state = envelope.start(0, |_, _| Ok(0.0)).unwrap();
+    let start = Instant::now();
+    for _ in 0..ITERATIONS {
+        black_box(
+            envelope
+                .settle(state, black_box(172_800_000), |_, _| Ok(0.5))
+                .unwrap(),
+        );
+    }
+    println!(
+        "one-hour sustain seek: {} ns/seek",
+        start.elapsed().as_nanos() / ITERATIONS as u128
+    );
 }
 
 fn benchmark_due_burst() {

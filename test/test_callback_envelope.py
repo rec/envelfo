@@ -8,6 +8,51 @@ from envelfo.callback_envelope import (
 )
 
 
+def test_long_release_advances_past_binary32_limit_and_rejects_bad_index() -> None:
+    definition = Envelope.model_validate(
+        {
+            'segments': [{'duration': 0, 'to': 1}],
+            'release': [{'duration': '600 s', 'to': 0}],
+            'stage_controls': [
+                {'phase': 'on', 'segment_index': 0, 'duration_depths': {'cc': '1 s'}}
+            ],
+        }
+    )
+    envelope = CallbackEnvelope.prepare(definition, 48000, {'cc': 1})
+    state = CallbackEnvelopeState(
+        phase='release', elapsed=512, duration=512.0000610351562, entry=1, started=True
+    )
+    for offset in range(4):
+        state, value = envelope.sample(state, offset, False, {})
+    assert value.status == 'complete'
+    assert envelope.sample(state, 4, False, {})[1].status == 'complete'
+    for phase, index in [('on', 1), ('release', 2)]:
+        with pytest.raises(ValueError, match='state'):
+            envelope.sample(
+                state.model_copy(update={'phase': phase, 'index': index}), 5, False, {}
+            )
+
+
+def test_cancelled_duration_enters_next_stage_at_the_target() -> None:
+    definition = Envelope.model_validate(
+        {
+            'segments': [{'duration': '0.7 s', 'to': 1}, {'duration': '1 s', 'to': 0}],
+            'release': [{'duration': '1 s', 'to': 0}],
+            'stage_controls': [
+                {
+                    'phase': 'on',
+                    'segment_index': 0,
+                    'duration_depths': {'a': '-0.4 s', 'b': '-0.3 s'},
+                }
+            ],
+        }
+    )
+    envelope = CallbackEnvelope.prepare(definition, 16, {'a': 1, 'b': 2})
+    controls = {n: CallbackControl(1, ()) for n in ('a', 'b')}
+    _, value = envelope.sample(envelope.start(), 0, False, controls)
+    assert value.value == pytest.approx(15 / 16)
+
+
 def test_callback_control_keeps_offset_zero_and_reads_queued_events() -> None:
     control = CallbackControl(0.125, ((37, 0.25), (37, 0.5), (79, 1)))
     assert [control.value(t) for t in (0, 16, 32, 37, 48, 79, 80)] == [

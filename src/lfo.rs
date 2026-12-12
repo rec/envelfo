@@ -121,19 +121,7 @@ impl LFO {
             (self.phase.checked_add(self.rate.checked_mul(at)?)?, 1.0)
         } else {
             let position = state.position.advanced(at)?;
-            let weight = if position.age < self.delay {
-                0.0
-            } else if self.fade == Time::ZERO {
-                1.0
-            } else {
-                let active = position.age.checked_sub(self.delay)?;
-                if active >= self.fade {
-                    1.0
-                } else {
-                    active.as_f64() / self.fade.as_f64()
-                }
-            };
-            (position.coordinate, weight)
+            (position.coordinate, self.activation(position.age)?)
         };
         self.signal(coordinate, weight, false)
     }
@@ -191,19 +179,22 @@ impl LFO {
     }
 
     pub(crate) fn staged_value(&self, position: &Position) -> Result<Value, Error> {
-        let weight = if position.age < self.delay {
-            0.0
-        } else if self.fade == Time::ZERO {
+        self.signal(position.coordinate, self.activation(position.age)?, true)
+    }
+
+    fn activation(&self, age: Time) -> Result<f64, Error> {
+        if age < self.delay {
+            return Ok(0.0);
+        }
+        if self.fade == Time::ZERO {
+            return Ok(1.0);
+        }
+        let active = age.checked_sub(self.delay)?;
+        Ok(if active >= self.fade {
             1.0
         } else {
-            let active = position.age.checked_sub(self.delay)?;
-            if active >= self.fade {
-                1.0
-            } else {
-                active.as_f64() / self.fade.as_f64()
-            }
-        };
-        self.signal(position.coordinate, weight, true)
+            active.as_f64() / self.fade.as_f64()
+        })
     }
 
     fn signal(&self, coordinate: Time, weight: f64, staged: bool) -> Result<Value, Error> {

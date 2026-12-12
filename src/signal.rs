@@ -84,9 +84,9 @@ impl Operator {
         seconds: Time,
     ) -> Result<(f64, Option<&'static str>), Error> {
         self.observe_with(
-            |name| {
+            |index| {
                 signals
-                    .get(name)
+                    .get(&self.inputs()[index])
                     .copied()
                     .ok_or(Error::InvalidDefinition("missing Patch signal input"))
             },
@@ -98,7 +98,7 @@ impl Operator {
     /// Resolve inputs without requiring temporary copies of graph-owned names.
     pub(crate) fn observe_with(
         &self,
-        input: impl Fn(&str) -> Result<f64, Error>,
+        input: impl Fn(usize) -> Result<f64, Error>,
         previous: Option<f64>,
         seconds: Time,
     ) -> Result<(f64, Option<&'static str>), Error> {
@@ -107,30 +107,22 @@ impl Operator {
         }
         let mut edge = None;
         let value = match self {
-            Self::Sum(inputs) => inputs
-                .iter()
-                .try_fold(0.0, |v, n| Ok::<_, Error>(v + input(n)?))?,
-            Self::Product(inputs) => inputs
-                .iter()
-                .try_fold(1.0, |v, n| Ok::<_, Error>(v * input(n)?))?,
-            Self::Affine {
-                input: name,
-                scale,
-                offset,
-            } => offset + scale * input(name)?,
-            Self::Quantize {
-                input: name,
-                step,
-                origin,
-            } => quantize(input(name)?, *step, *origin)?,
-            Self::Latch(name) => previous.unwrap_or(input(name)?),
+            Self::Sum(inputs) => {
+                (0..inputs.len()).try_fold(0.0, |v, n| Ok::<_, Error>(v + input(n)?))?
+            }
+            Self::Product(inputs) => {
+                (0..inputs.len()).try_fold(1.0, |v, n| Ok::<_, Error>(v * input(n)?))?
+            }
+            Self::Affine { scale, offset, .. } => offset + scale * input(0)?,
+            Self::Quantize { step, origin, .. } => quantize(input(0)?, *step, *origin)?,
+            Self::Latch(_) => previous.unwrap_or(input(0)?),
             Self::Slew {
-                input: name,
                 rise,
                 fall,
                 initial,
+                ..
             } => {
-                let target = input(name)?;
+                let target = input(0)?;
                 match previous {
                     None => initial.unwrap_or(target),
                     Some(previous) if target >= previous => {
@@ -139,12 +131,8 @@ impl Operator {
                     Some(previous) => target.max(previous - fall * seconds.as_f64()),
                 }
             }
-            Self::Threshold {
-                input: name,
-                lower,
-                upper,
-            } => {
-                let target = input(name)?;
+            Self::Threshold { lower, upper, .. } => {
+                let target = input(0)?;
                 match previous {
                     None => f64::from(target >= *upper),
                     Some(0.0) if target >= *upper => {

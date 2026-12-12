@@ -279,6 +279,7 @@ impl Envelope {
             rate(resolved_segments.as_deref().unwrap_or(&self.segments))?
         };
         Ok(EnvelopeState {
+            definition: Some(Arc::new(self.clone())),
             position: Position::new(
                 at,
                 if rate == Time::ZERO {
@@ -304,6 +305,7 @@ impl Envelope {
     }
 
     pub fn value(&self, state: &EnvelopeState, at: Time) -> Result<Value, Error> {
+        state.check_definition(self)?;
         if state.phase == Phase::Idle {
             return Ok(Value {
                 value: state.start_value,
@@ -374,6 +376,7 @@ impl Envelope {
         &self,
         state: &mut EnvelopeState,
     ) -> Result<EnvelopeCommandStorage, Error> {
+        state.check_definition(self)?;
         if self.captured() {
             let capacity =
                 resolved_capacity(&self.segments)?.max(resolved_capacity(&self.release)?);
@@ -383,6 +386,20 @@ impl Envelope {
                 .ok_or(Error::InvalidDefinition(
                     "captured Envelope requires resolved state",
                 ))?;
+            // Deserialization gives each resolved table a separate allocation.
+            // Keep the authored table alive across both command buffers.
+            let authored = if state.phase == Phase::Release {
+                &self.release
+            } else {
+                &self.segments
+            };
+            for (resolved, table) in parts
+                .iter_mut()
+                .filter_map(|s| s.progress_table.as_mut())
+                .zip(authored.iter().filter_map(|s| s.progress_table.as_ref()))
+            {
+                resolved.clone_from(table);
+            }
             if parts.capacity() < capacity {
                 parts.reserve(capacity - parts.len());
             }
@@ -639,7 +656,8 @@ impl Envelope {
                 return Err(Error::Capacity);
             }
         }
-        Ok(())
+        state.check_definition(self)?;
+        storage.next.check_definition(self)
     }
 
     pub(crate) fn bounds(&self) -> (Time, Time) {
@@ -662,6 +680,7 @@ impl Envelope {
 
     /// Release completion in the owning clock; None while a wait or pause prevents it.
     pub fn complete_at(&self, state: &EnvelopeState) -> Result<Option<Time>, Error> {
+        state.check_definition(self)?;
         if state.phase != Phase::Release {
             return Ok(None);
         }
@@ -824,6 +843,7 @@ pub struct EnvelopeCommandStorage {
 
 #[derive(Debug, PartialEq)]
 pub struct EnvelopeState {
+    pub(crate) definition: Option<Arc<Envelope>>,
     position: Position,
     pub(crate) ordinal: Option<u64>,
     phase: Phase,
@@ -838,6 +858,7 @@ pub struct EnvelopeState {
 impl Clone for EnvelopeState {
     fn clone(&self) -> Self {
         Self {
+            definition: self.definition.clone(),
             position: self.position.clone(),
             ordinal: self.ordinal,
             phase: self.phase,
@@ -855,6 +876,7 @@ impl Clone for EnvelopeState {
     }
 
     fn clone_from(&mut self, source: &Self) {
+        self.definition.clone_from(&source.definition);
         self.position.clone_from(&source.position);
         self.ordinal = source.ordinal;
         self.phase = source.phase;
@@ -871,6 +893,14 @@ impl Clone for EnvelopeState {
 }
 
 impl EnvelopeState {
+    fn check_definition(&self, body: &Envelope) -> Result<(), Error> {
+        if self.definition.as_deref() != Some(body) {
+            return Err(Error::InvalidDefinition(
+                "state belongs to another Envelope definition",
+            ));
+        }
+        Ok(())
+    }
     pub(crate) fn reset_from(&mut self, initial: &Self, at: Time) {
         self.clone_from(initial);
         self.position.at = at;
@@ -888,6 +918,8 @@ pub(crate) mod snapshot {
     #[derive(serde::Serialize, serde::Deserialize)]
     #[serde(remote = "EnvelopeState", deny_unknown_fields)]
     pub(crate) struct State {
+        #[serde(skip)]
+        definition: Option<Arc<Envelope>>,
         position: Position,
         ordinal: Option<u64>,
         phase: Phase,
@@ -901,6 +933,7 @@ pub(crate) mod snapshot {
     }
 
     pub(crate) fn validate(body: &Envelope, state: &EnvelopeState) -> Result<(), Error> {
+        state.check_definition(body)?;
         body.validate()?;
         state.position.validate_snapshot()?;
         let parts = if state.phase == Phase::Release {

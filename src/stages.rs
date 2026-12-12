@@ -8,6 +8,7 @@ use crate::lfo::{Command, Direction, Driver, LFO, Value};
 use crate::playback::{Position, check_order};
 use crate::time::Time;
 use crate::{Error, Status};
+use std::sync::Arc;
 
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "snapshots", derive(serde::Serialize, serde::Deserialize))]
@@ -82,6 +83,7 @@ pub struct Advance {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct StageState {
+    pub(crate) definition: Option<Arc<Stages>>,
     at: Time,
     pub(crate) ordinal: Option<u64>,
     stage: usize,
@@ -97,6 +99,14 @@ pub struct StageState {
 }
 
 impl StageState {
+    fn check_definition(&self, body: &Stages) -> Result<(), Error> {
+        if self.definition.as_deref() != Some(body) {
+            return Err(Error::InvalidDefinition(
+                "state belongs to another Stages definition",
+            ));
+        }
+        Ok(())
+    }
     pub fn activation(&self) -> u64 {
         self.activation
     }
@@ -115,6 +125,8 @@ pub(crate) mod snapshot {
     #[derive(serde::Serialize, serde::Deserialize)]
     #[serde(remote = "StageState", deny_unknown_fields)]
     pub(crate) struct State {
+        #[serde(skip)]
+        definition: Option<Arc<Stages>>,
         at: Time,
         ordinal: Option<u64>,
         stage: usize,
@@ -130,6 +142,7 @@ pub(crate) mod snapshot {
     }
 
     pub(crate) fn validate(body: &Stages, state: &StageState) -> Result<(), Error> {
+        state.check_definition(body)?;
         body.validate()?;
         state.position.validate_snapshot()?;
         let stage = body
@@ -231,6 +244,14 @@ impl Stages {
 
     pub fn initial(&self, at: Time) -> Result<StageState, Error> {
         self.validate()?;
+        self.initial_bound(at, Some(Arc::new(self.clone())))
+    }
+
+    pub(crate) fn initial_bound(
+        &self,
+        at: Time,
+        definition: Option<Arc<Stages>>,
+    ) -> Result<StageState, Error> {
         let stage = self.index(&self.initial_stage)?;
         let entry_value = match &self.stages[stage].body {
             Body::Envelope(c) => match c.initial {
@@ -240,6 +261,7 @@ impl Stages {
             _ => 0.0,
         };
         Ok(StageState {
+            definition,
             at,
             ordinal: None,
             stage,
@@ -255,11 +277,13 @@ impl Stages {
         })
     }
 
-    pub fn stage_name<'a>(&'a self, state: &StageState) -> &'a str {
-        &self.stages[state.stage].name
+    /// Borrow the active name from the state, even if this definition has changed.
+    pub fn stage_name<'a>(&self, state: &'a StageState) -> &'a str {
+        &state.definition.as_ref().expect("bound Stage state").stages[state.stage].name
     }
 
     pub fn value(&self, state: &StageState, at: Time) -> Result<Value, Error> {
+        state.check_definition(self)?;
         if at < state.at {
             return Err(Error::TimeReversed);
         }
@@ -353,6 +377,7 @@ impl Stages {
         event: Option<&Event<T>>,
         events: &mut impl EventSink<'a>,
     ) -> Result<Value, Error> {
+        state.check_definition(self)?;
         if at < state.at {
             return Err(Error::TimeReversed);
         }
@@ -447,6 +472,7 @@ impl Stages {
         limit: Time,
         inclusive: bool,
     ) -> Result<Option<OutputEvent<&str>>, Error> {
+        state.check_definition(self)?;
         Ok(self.candidate(state, limit, inclusive)?.map(|c| {
             self.output(
                 state,
@@ -471,7 +497,7 @@ impl Stages {
         OutputEvent {
             at,
             port,
-            stage: self.stage_name(state),
+            stage: &self.stages[state.stage].name,
             activation: state.activation,
         }
     }
@@ -515,6 +541,7 @@ impl Stages {
                 position.paused = state.position.paused;
                 position.direction = state.position.direction;
                 *state = StageState {
+                    definition: state.definition.clone(),
                     at,
                     ordinal: state.ordinal,
                     stage,

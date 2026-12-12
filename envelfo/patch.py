@@ -2,6 +2,7 @@
 
 from fractions import Fraction
 from graphlib import TopologicalSorter
+from itertools import chain
 from math import ceil, floor, isfinite
 from typing import Literal
 
@@ -157,6 +158,8 @@ def _observe_signals(
                 if port is not None:
                     emitted.append((name, port))
             retained[name] = signals[name] = value
+        if name in signals and not isfinite(signals[name]):
+            raise ValueError(f'nonfinite Patch signal: {name}')
     return signals, retained, emitted
 
 
@@ -170,12 +173,9 @@ def initial_patch(
 ) -> PatchState:
     """Initialize child state without inventing note-on events or observations."""
     body = _body(definition)
-    if (
-        isinstance(body, PreparedPatch)
-        and body.connection_identities
-        and len(body.connection_identities) != len(body.events)
-    ):
-        raise ValueError('connection identity count must match the connection count')
+    if isinstance(body, PreparedPatch):
+        _validate_bindings(body)
+        _ = body.signal_order
     children = {
         n: runtime.initial_envelfo(
             _child(definition, n),
@@ -229,8 +229,8 @@ def advance_patch(
                 raise ValueError(f'invalid host input: {name}')
     if inputs is not None:
         state = state.model_copy(update={'inputs': dict(inputs)})
-    emitted: list[envelfo.EnvelfoOutputEvent] = []
-    state = _run(definition, state, at, tempo_map, True, emitted)
+    work = _Work()
+    state = _run(definition, state, at, tempo_map, True, work)
     state = state.model_copy(update={'at': at})
     signals = dict(state.inputs)
     for name, child_state in state.children.items():
@@ -260,7 +260,7 @@ def advance_patch(
                 activation=0,
             ),
             next_delivery,
-            emitted,
+            work,
         )
     for child in _body(definition).outputs.values():
         if child not in values:
@@ -268,7 +268,7 @@ def advance_patch(
     return PatchAdvance(
         state=state,
         values={n: values[c] for n, c in _body(definition).outputs.items()},
-        events=emitted,
+        events=work.events,
     )
 
 
@@ -284,12 +284,12 @@ def patch_event(
     """Deliver a child command in host seconds, without observing the graph."""
     control.elapsed(event.at, state.at)
     state = _copy_state(state)
-    emitted: list[envelfo.EnvelfoOutputEvent] = []
-    state = _run(definition, state, event.at, tempo_map, False, emitted)
-    _command(definition, state, target, event, tempo_map, emitted)
+    work = _Work()
+    state = _run(definition, state, event.at, tempo_map, False, work)
+    _command(definition, state, target, event, tempo_map, work)
     if inclusive:
-        state = _run(definition, state, event.at, tempo_map, True, emitted)
-    return state.model_copy(update={'at': event.at}), emitted
+        state = _run(definition, state, event.at, tempo_map, True, work)
+    return state.model_copy(update={'at': event.at}), work.events
 
 
 def settle_patch(
@@ -302,9 +302,9 @@ def settle_patch(
 ) -> tuple[PatchState, list[envelfo.EnvelfoOutputEvent]]:
     """Process event phases without adding a host signal observation."""
     control.elapsed(at, state.at)
-    events: list[envelfo.EnvelfoOutputEvent] = []
-    state = _run(definition, _copy_state(state), at, tempo_map, inclusive, events)
-    return state.model_copy(update={'at': at}), events
+    work = _Work()
+    state = _run(definition, _copy_state(state), at, tempo_map, inclusive, work)
+    return state.model_copy(update={'at': at}), work.events
 
 
 def next_patch_event(
@@ -348,6 +348,68 @@ def observe_block(
                 raise ValueError(f'missing signal for Patch output: {child}')
             output[name].append(values[child])
     return output
+
+
+class _Work:
+    def __init__(self) -> None:
+        self.events: list[envelfo.EnvelfoOutputEvent] = []
+        self.remaining = 4096
+
+    def charge(self, count: int) -> None:
+        self.remaining -= count
+        if self.remaining < 0:
+            raise ValueError('Envelfo event capacity exceeded')
+
+
+def _validate_connection_count(body: PreparedPatch) -> None:
+    if body.connection_identities and len(body.connection_identities) != len(
+        body.events
+    ):
+        raise ValueError('connection identity count must match the connection count')
+
+
+def _validate_bindings(body: PreparedPatch) -> None:
+    _validate_connection_count(body)
+    if len(set(body.inputs)) != len(body.inputs):
+        raise ValueError('duplicate host input')
+    for name in body.inputs:
+        if not isinstance(
+            body.envelfos.get(name),
+            (envelfo.LFO, envelfo.Envelope, envelfo.SampleHold, envelfo.Stages),
+        ):
+            raise ValueError(f'invalid host input: {name}')
+    for name in body.outputs.values():
+        if name not in body.envelfos:
+            raise ValueError(f'unknown Patch output source: {name}')
+    for source in chain(body.event_outputs.values(), (c.source for c in body.events)):
+        name, _, port = source.partition('.')
+        child = body.envelfos.get(name)
+        if isinstance(child, envelfo.LFO):
+            valid = any(m.name == port for m in child.markers)
+        elif isinstance(child, envelfo.Stages):
+            valid = port in envelfo.stage_event_ports(child)
+        else:
+            valid = isinstance(child, envelfo.Threshold) and port in (
+                'rising',
+                'falling',
+            )
+        if not valid or name in body.inputs:
+            raise ValueError(f'invalid Patch event source: {source}')
+    for connection in body.events:
+        name = connection.target
+        target = body.envelfos.get(name)
+        if connection.action == 'sample':
+            valid = isinstance(target, envelfo.SampleHold)
+        elif connection.action == 'capture':
+            valid = isinstance(target, envelfo.Latch)
+        elif connection.action == 'start':
+            valid = isinstance(target, envelfo.Envelope) and target.start == 'event'
+        else:
+            valid = isinstance(target, envelfo.Stages) and any(
+                t.event == f'cue.{connection.cue}' for t in target.transitions
+            )
+        if not valid or name in body.inputs:
+            raise ValueError(f'invalid Patch {connection.action} target: {name}')
 
 
 def _copy_state(state: PatchState) -> PatchState:
@@ -430,14 +492,14 @@ def _route(
     source: str,
     event: envelfo.EnvelfoOutputEvent,
     seconds: Fraction,
-    emitted: list[envelfo.EnvelfoOutputEvent],
+    work: _Work,
 ) -> None:
     body = _body(definition)
     for name, port in body.event_outputs.items():
         if port == f'{source}.{event.port}':
-            if len(emitted) >= 4096:
+            if len(work.events) >= 4096:
                 raise ValueError('Envelfo emitted event capacity exceeded')
-            emitted.append(event.model_copy(update={'at': seconds, 'port': name}))
+            work.events.append(event.model_copy(update={'at': seconds, 'port': name}))
     for order, connection in enumerate(body.events):
         if connection.source != f'{source}.{event.port}':
             continue
@@ -491,8 +553,10 @@ def _command(
     target: str,
     event: envelfo.EnvelfoEvent,
     tempo_map: control.TempoMap | None,
-    emitted: list[envelfo.EnvelfoOutputEvent],
+    work: _Work,
 ) -> None:
+    if target not in state.children:
+        raise ValueError(f'Patch child is not executable: {target}')
     child = _child(definition, target)
     current = state.children[target]
     local = event.model_copy(
@@ -501,6 +565,7 @@ def _command(
     if isinstance(child, envelfo.Stages):
         result = runtime.advance_envelfo(child, current, local.at, local)
         state.children[target] = result.state
+        work.charge(len(result.events))
         for output in result.events:
             _route(
                 definition,
@@ -510,7 +575,7 @@ def _command(
                 event.at
                 if output.at == local.at
                 else _seconds(definition, output.at, tempo_map, target),
-                emitted,
+                work,
             )
     else:
         state.children[target] = runtime.envelfo_event(child, current, local)
@@ -522,10 +587,17 @@ def _run(
     limit: Fraction,
     tempo_map: control.TempoMap | None,
     inclusive: bool,
-    emitted: list[envelfo.EnvelfoOutputEvent],
+    work: _Work,
 ) -> PatchState:
-    processed = 0
+    if isinstance(definition, PreparedPatch):
+        _validate_connection_count(definition)
+        if any(
+            n not in definition.envelfos or n in definition.inputs
+            for n in state.children
+        ):
+            raise ValueError('Patch child bindings changed')
     while True:
+        before = work.remaining
         candidates, lfos = _boundaries(definition, state, limit, tempo_map, inclusive)
         if not candidates:
             break
@@ -538,12 +610,12 @@ def _run(
                     _child(definition, name), current, clock
                 )
                 state.children[name] = result.state
-                processed += len(result.events)
+                work.charge(len(result.events))
                 for event in result.events:
-                    _route(definition, state, name, event, seconds, emitted)
+                    _route(definition, state, name, event, seconds, work)
         for at, name, port in lfos:
             if at == seconds:
-                processed += 1
+                work.charge(1)
                 _route(
                     definition,
                     state,
@@ -555,18 +627,30 @@ def _run(
                         activation=0,
                     ),
                     seconds,
-                    emitted,
+                    work,
                 )
         due = sorted(
             [e for e in state.pending if e.at == seconds], key=lambda e: e.order
         )
         if due:
             state.pending[:] = [e for e in state.pending if e.at != seconds]
+        work.charge(len(due))
         for event in due:
-            processed += 1
+            body = _body(definition)
+            if not 0 <= event.order < len(body.events):
+                raise ValueError('invalid pending Patch connection')
+            connection = body.events[event.order]
+            if (event.action, event.target, event.cue) != (
+                connection.action,
+                connection.target,
+                connection.cue,
+            ):
+                raise ValueError('pending Patch connection changed')
             if event.action == 'capture':
                 state.retained.pop(event.target, None)
             else:
+                if event.target not in state.children:
+                    raise ValueError(f'Patch child is not executable: {event.target}')
                 current = state.children[event.target].runtime
                 command = envelfo.EnvelfoEvent(
                     at=seconds,
@@ -574,9 +658,9 @@ def _run(
                     action=event.action,
                     cue=event.cue,
                 )
-                _command(definition, state, event.target, command, tempo_map, emitted)
-        if processed > 4096:
-            raise ValueError('Envelfo event capacity exceeded')
+                _command(definition, state, event.target, command, tempo_map, work)
+        if before == work.remaining:
+            raise ValueError('clock mapping made no progress')
         state = state.model_copy(update={'at': seconds, 'cursor': seconds})
     for name, current in list(state.children.items()):
         body = _body(definition).envelfos[name]
@@ -589,7 +673,8 @@ def _run(
                     _clock(definition, limit, tempo_map, name),
                 )
                 state.children[name] = result.state
-                assert not result.events
+                if result.events:
+                    raise ValueError('clock mapping skipped Stage events')
     if inclusive:
         state = state.model_copy(update={'cursor': limit})
     return state

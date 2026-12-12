@@ -55,6 +55,14 @@ def test_prepared_graph_keeps_child_clocks_and_same_time_boundaries() -> None:
     assert first.state.pending
     assert state.model_dump_json() != before
 
+    definition.events.append(definition.events[0])
+    with pytest.raises(ValueError, match='identity count'):
+        patch.settle_patch(definition, snapshot, Fraction(1), tempo_map=tempo)
+    definition.events.clear()
+    definition.connection_identities.clear()
+    with pytest.raises(ValueError, match='pending Patch connection'):
+        patch.settle_patch(definition, snapshot, Fraction(1), tempo_map=tempo)
+
 
 def test_host_inputs_and_stateless_blocks_use_the_same_signal_evaluator() -> None:
     definition = patch.PreparedPatch(
@@ -165,3 +173,53 @@ def test_threshold_export_fanout_rolls_back_at_the_limit() -> None:
         )
         == 4096
     )
+
+
+def test_host_input_cannot_receive_routed_or_direct_commands() -> None:
+    body = patch.PreparedPatch(
+        envelfos={
+            'clock': envelfo.LFO(
+                rate=1, markers=[envelfo.Marker(name='tick', position=Fraction(1, 4))]
+            ),
+            'held': envelfo.SampleHold(minimum=0, maximum=1),
+        },
+        inputs=['held'],
+        outputs={'x': 'held'},
+        events=[
+            envelfo.PatchEventConnection(
+                source='clock.tick', target='held', action='sample'
+            )
+        ],
+    )
+    with pytest.raises(ValueError, match='sample target: held'):
+        patch.initial_patch(body, Fraction(0))
+    body.events.clear()
+    state = patch.initial_patch(body, Fraction(0))
+    event = envelfo.EnvelfoEvent(at=Fraction(0), ordinal=0, action='sample')
+    with pytest.raises(ValueError, match='not executable: held'):
+        patch.patch_event(body, state, 'held', event)
+
+
+def test_overflow_is_rejected_before_export_or_threshold_and_can_retry() -> None:
+    body = patch.PreparedPatch(
+        envelfos={
+            'host': envelfo.LFO(rate=1),
+            'gain': envelfo.Affine(input='host', scale=2, offset=0),
+        },
+        inputs=['host'],
+        outputs={'x': 'gain'},
+    )
+    with pytest.raises(ValueError, match='nonfinite Patch signal: gain'):
+        patch.observe_block(body, {'host': [1e308]})
+    body.envelfos['edge'] = envelfo.Threshold(input='gain', lower=0, upper=1)
+    body.outputs['x'] = 'edge'
+    state = patch.initial_patch(body, Fraction(0))
+    with pytest.raises(ValueError, match='nonfinite Patch signal: gain'):
+        patch.advance_patch(
+            body, state, Fraction(0), next_delivery=Fraction(1), inputs={'host': 1e308}
+        )
+    assert not state.retained
+    result = patch.advance_patch(
+        body, state, Fraction(0), next_delivery=Fraction(1), inputs={'host': 0.5}
+    )
+    assert result.values == {'x': 1}

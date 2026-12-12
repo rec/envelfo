@@ -338,6 +338,16 @@ fn transport_driver_validates_its_clock_and_rejects_state_commands() {
 #[test]
 fn saturated_fade_does_not_overflow_signal_only_arithmetic() {
     let mut definition = LFO::new(Time::ZERO).unwrap();
+    definition.delay = Time::new(1, i64::MAX).unwrap();
+    let state = definition.initial(Time::ZERO).unwrap();
+    assert_eq!(
+        definition
+            .value(&state, Time::from_integer(i64::MAX))
+            .unwrap()
+            .weight,
+        1.0
+    );
+    definition.delay = Time::ZERO;
     definition.fade = Time::new(1, i64::MAX).unwrap();
     let state = definition.initial(Time::ZERO).unwrap();
     assert_eq!(

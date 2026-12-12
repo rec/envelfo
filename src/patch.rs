@@ -21,6 +21,7 @@
 //! # }
 //! ```
 
+mod prepare;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -204,6 +205,7 @@ impl PatchStorage {
     }
 
     fn begin(&mut self, patch: &Patch, state: &PatchState) -> Result<(), Error> {
+        self.scratch.processed = 0;
         self.events.clear();
         self.values.clear();
         state.check_definition(patch)?;
@@ -241,7 +243,7 @@ impl PatchStorage {
 
 #[derive(Debug, PartialEq)]
 pub struct PatchState {
-    definition: Option<Arc<Patch>>,
+    definition: Option<Arc<BoundPatch>>,
     at: Time,
     cursor: Time,
     name: String,
@@ -282,7 +284,7 @@ pub(crate) mod snapshot {
     #[serde(remote = "PatchState", deny_unknown_fields)]
     pub(crate) struct State {
         #[serde(skip)]
-        definition: Option<Arc<Patch>>,
+        definition: Option<Arc<BoundPatch>>,
         at: Time,
         cursor: Time,
         name: String,
@@ -296,8 +298,20 @@ pub(crate) mod snapshot {
         observed_at: Option<Time>,
     }
 
-    pub(crate) fn bind(body: &Patch, state: &mut PatchState) {
-        state.definition = Some(Arc::new(body.clone()));
+    pub(crate) fn bind(body: &Patch, state: &mut PatchState) -> Result<(), Error> {
+        state.definition = Some(Arc::new(BoundPatch::new(body)?));
+        for (child, current) in body.children.iter().zip(&mut state.children) {
+            match (&child.node, current) {
+                (Node::Envelope(e), Some(ChildState::Envelope(s))) => {
+                    s.definition = Some(Arc::new(e.clone()))
+                }
+                (Node::Stages(e), Some(ChildState::Stages(s))) => {
+                    s.definition = Some(Arc::new(e.clone()))
+                }
+                _ => {}
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn validate(body: &Patch, state: &PatchState) -> Result<(), Error> {
@@ -364,14 +378,13 @@ pub(crate) mod snapshot {
 }
 
 impl PatchState {
-    fn check_definition(&self, patch: &Patch) -> Result<(), Error> {
-        if self.definition.as_deref() == Some(patch) {
-            Ok(())
-        } else {
-            Err(Error::InvalidDefinition(
+    fn check_definition(&self, patch: &Patch) -> Result<&Arc<BoundPatch>, Error> {
+        self.definition
+            .as_ref()
+            .filter(|d| d.body == *patch)
+            .ok_or(Error::InvalidDefinition(
                 "state belongs to another Patch definition",
             ))
-        }
     }
     pub fn pending_count(&self) -> usize {
         self.pending.len()
@@ -413,6 +426,10 @@ impl Patch {
                     (&mut storage.next.children[i], &storage.scratch.envelopes[i])
                 {
                     current.reset_from(&prepared.initial, local);
+                } else if let (Node::Stages(body), Some(ChildState::Stages(current))) =
+                    (&child.node, &mut storage.next.children[i])
+                {
+                    *current = body.initial_bound(local, current.definition.clone())?;
                 } else {
                     storage.next.children[i] =
                         initial_child(&child.node, local, seed ^ sample_key)?;
@@ -450,8 +467,7 @@ impl Patch {
         if pending_capacity > 4096 || state.pending.len() > pending_capacity {
             return Err(Error::PendingCapacity);
         }
-        let mut scratch = Scratch::new(self, state)?;
-        scratch.pending_limit = Some(pending_capacity);
+        let scratch = Scratch::new(self, state, Some(pending_capacity))?;
         for pending in &mut state.pending {
             pending.action = Arc::clone(&scratch.actions[pending.order]);
         }
@@ -510,11 +526,10 @@ impl Patch {
                 &mut storage.scratch,
                 &mut events,
             )?;
-            for output in &self.outputs {
-                storage.values.push(
-                    storage.scratch.signals[self.index(&output.source)?]
-                        .ok_or(Error::InvalidSignal)?,
-                );
+            for &source in &storage.scratch.bindings.outputs {
+                storage
+                    .values
+                    .push(storage.scratch.signals[source].ok_or(Error::InvalidSignal)?);
             }
             Ok(())
         })();
@@ -638,7 +653,7 @@ impl Patch {
             })
             .collect::<Result<_, Error>>()?;
         Ok(PatchState {
-            definition: Some(Arc::new(self.clone())),
+            definition: Some(Arc::new(BoundPatch::new(self)?)),
             at,
             cursor: at,
             name: name.into(),
@@ -680,7 +695,7 @@ impl Patch {
             return Err(Error::TimeReversed);
         }
         let mut next = state.clone();
-        let mut scratch = Scratch::new(self, &mut next)?;
+        let mut scratch = Scratch::new(self, &mut next, None)?;
         let mut events = OwnedEvents(Vec::new());
         self.run(&mut next, at, true, clock, &mut scratch, &mut events)?;
         self.observe(
@@ -694,10 +709,11 @@ impl Patch {
         let values = self
             .outputs
             .iter()
-            .map(|o| {
+            .zip(&scratch.bindings.outputs)
+            .map(|(o, &source)| {
                 Ok((
                     o.name.clone(),
-                    scratch.signals[self.index(&o.source)?].ok_or(Error::InvalidSignal)?,
+                    scratch.signals[source].ok_or(Error::InvalidSignal)?,
                 ))
             })
             .collect::<Result<_, Error>>()?;
@@ -736,9 +752,10 @@ impl Patch {
         scratch.edges.clear();
         for &index in &next.order {
             if let Node::Signal(operator) = &self.children[index].node {
+                let sources = &scratch.bindings.inputs[index];
                 let (value, edge) = operator.observe_with(
-                    |name| {
-                        scratch.signals[self.index(name)?]
+                    |slot| {
+                        scratch.signals[sources[slot]]
                             .ok_or(Error::InvalidDefinition("missing Patch signal input"))
                     },
                     next.retained[index],
@@ -786,7 +803,7 @@ impl Patch {
         }
         let target = self.index(target)?;
         let mut next = state.clone();
-        let mut scratch = Scratch::new(self, &mut next)?;
+        let mut scratch = Scratch::new(self, &mut next, None)?;
         let mut emitted = OwnedEvents(Vec::new());
         self.run(
             &mut next,
@@ -818,7 +835,7 @@ impl Patch {
             return Err(Error::TimeReversed);
         }
         let mut next = state.clone();
-        let mut scratch = Scratch::new(self, &mut next)?;
+        let mut scratch = Scratch::new(self, &mut next, None)?;
         let mut events = OwnedEvents(Vec::new());
         self.run(&mut next, at, inclusive, clock, &mut scratch, &mut events)?;
         next.at = at;
@@ -864,184 +881,11 @@ impl Patch {
             .next_ordinal()
     }
 
-    fn validate(&self) -> Result<Vec<usize>, Error> {
-        if self.children.is_empty() || self.outputs.is_empty() {
-            return Err(Error::InvalidDefinition(
-                "Patch requires children and named outputs",
-            ));
-        }
-        for (index, child) in self.children.iter().enumerate() {
-            if child.name.is_empty() || self.children[..index].iter().any(|c| c.name == child.name)
-            {
-                return Err(Error::InvalidDefinition("invalid or duplicate Patch child"));
-            }
-            match &child.node {
-                Node::LFO { body, markers } => {
-                    body.validate()?;
-                    validate_markers(markers, false)?;
-                    if body.driver != Driver::Elapsed && !markers.is_empty() {
-                        return Err(Error::InvalidDefinition(
-                            "Patch LFO requires elapsed position",
-                        ));
-                    }
-                }
-                Node::Envelope(body) => {
-                    body.validate()?;
-                    if body.initial == Initial::Current {
-                        return Err(Error::InvalidDefinition(
-                            "Patch Envelope needs explicit initial level",
-                        ));
-                    }
-                }
-                Node::Stages(body) => body.validate()?,
-                Node::SampleHold(body) => body.validate()?,
-                Node::Signal(body) => body.validate()?,
-                Node::Input => {}
-            }
-        }
-        let mut remaining = vec![0_usize; self.children.len()];
-        let mut successors = vec![vec![]; self.children.len()];
-        let mut encountered = vec![];
-        for (index, child) in self.children.iter().enumerate() {
-            if !encountered.contains(&index) {
-                encountered.push(index);
-            }
-            if let Node::Signal(operator) = &child.node {
-                for input in operator.inputs() {
-                    let input = self.index(input)?;
-                    if !encountered.contains(&input) {
-                        encountered.push(input);
-                    }
-                    successors[input].push(index);
-                    remaining[index] += 1;
-                }
-            }
-        }
-        // Match graphlib.TopologicalSorter: prerequisites are recorded when
-        // first encountered, even before their own declaration is visited.
-        let mut ready: Vec<usize> = encountered
-            .into_iter()
-            .filter(|i| remaining[*i] == 0)
-            .collect();
-        let mut order = vec![];
-        while !ready.is_empty() {
-            let batch = std::mem::take(&mut ready);
-            for index in batch {
-                order.push(index);
-                for &successor in &successors[index] {
-                    remaining[successor] -= 1;
-                    if remaining[successor] == 0 {
-                        ready.push(successor);
-                    }
-                }
-            }
-        }
-        if order.len() != self.children.len() {
-            return Err(Error::InvalidDefinition(
-                "Patch signal dependencies contain a cycle",
-            ));
-        }
-        let mut ranges = BTreeMap::new();
-        for &index in &order {
-            let child = &self.children[index];
-            let range = match &child.node {
-                Node::Signal(operator) => operator.range(&ranges)?,
-                Node::Envelope(c) if !c.bipolar => (0.0, 1.0),
-                _ => (-1.0, 1.0),
-            };
-            ranges.insert(child.name.clone(), range);
-        }
-        for (index, output) in self.outputs.iter().enumerate() {
-            self.index(&output.source)?;
-            if output.name.is_empty() || self.outputs[..index].iter().any(|o| o.name == output.name)
-            {
-                return Err(Error::InvalidDefinition(
-                    "invalid or duplicate Patch output",
-                ));
-            }
-        }
-        for (index, output) in self.event_outputs.iter().enumerate() {
-            self.validate_port(&output.source)?;
-            if output.name.is_empty()
-                || self.event_outputs[..index]
-                    .iter()
-                    .any(|o| o.name == output.name)
-            {
-                return Err(Error::InvalidDefinition(
-                    "invalid or duplicate Patch event output",
-                ));
-            }
-        }
-        for connection in &self.connections {
-            self.validate_port(&connection.source)?;
-            if connection.every == 0
-                || !connection.probability.is_finite()
-                || !(0.0..=1.0).contains(&connection.probability)
-                || connection.delay < Time::ZERO
-            {
-                return Err(Error::InvalidDefinition("invalid connection gate or delay"));
-            }
-            let target = &self.children[self.index(&connection.target)?].node;
-            let valid = match (&connection.action, target) {
-                (ConnectionAction::Capture, Node::Signal(Operator::Latch(_)))
-                | (ConnectionAction::Sample, Node::SampleHold(_)) => true,
-                (ConnectionAction::Start, Node::Envelope(c)) => {
-                    c.start == Start::Event
-                        && c.release.is_empty()
-                        && c.playback == Playback::Once
-                        && c.retrigger == Retrigger::Current
-                }
-                (ConnectionAction::Cue(cue), Node::Stages(s)) => {
-                    !cue.is_empty()
-                        && s.transitions
-                            .iter()
-                            .any(|t| t.event == format!("cue.{cue}"))
-                }
-                _ => false,
-            };
-            if !valid {
-                return Err(Error::InvalidDefinition(
-                    "connection action does not match its target",
-                ));
-            }
-        }
-        Ok(order)
-    }
-
     fn index(&self, name: &str) -> Result<usize, Error> {
         self.children
             .iter()
             .position(|c| c.name == name)
             .ok_or(Error::InvalidDefinition("unknown Patch child"))
-    }
-
-    fn validate_port(&self, port: &Port) -> Result<(), Error> {
-        let node = &self.children[self.index(&port.child)?].node;
-        let valid = match node {
-            Node::LFO { markers, .. } => markers.iter().any(|m| m.name == port.port),
-            Node::Signal(Operator::Threshold { .. }) => {
-                matches!(port.port.as_str(), "rising" | "falling")
-            }
-            Node::Stages(s) => {
-                matches!(port.port.as_str(), "done" | "stage.done")
-                    || s.stages.iter().any(|stage| {
-                        let (markers, playback) = match &stage.body {
-                            Body::Envelope(c) => (&c.markers, c.playback),
-                            _ => (&stage.markers, Playback::Once),
-                        };
-                        markers.iter().any(|m| m.name == port.port)
-                            || playback != Playback::Once
-                                && (port.port == "cycle"
-                                    || playback == Playback::PingPong && port.port == "turned")
-                    })
-            }
-            _ => false,
-        };
-        if valid {
-            Ok(())
-        } else {
-            Err(Error::InvalidDefinition("unknown Patch child event port"))
-        }
     }
 
     fn value(&self, index: usize, state: &ChildState, local: Time) -> Result<f64, Error> {
@@ -1068,12 +912,11 @@ impl Patch {
         emitted: &mut impl for<'a> EventSink<'a>,
         scratch: &Scratch,
     ) -> Result<(), Error> {
-        let source = &self.children[source].name;
-        let port = event.port;
-        for (order, connection) in self.connections.iter().enumerate() {
-            if connection.source.child != *source || connection.source.port != port {
-                continue;
-            }
+        let Some(routes) = scratch.bindings.routes[source].get(event.port) else {
+            return Ok(());
+        };
+        for &(order, target) in &routes.connections {
+            let connection = &self.connections[order];
             if state.gates[order].forward(connection, state.seed, scratch.keys[order]) {
                 if state.pending.len() == scratch.pending_limit.unwrap_or(4096) {
                     return Err(Error::PendingCapacity);
@@ -1081,20 +924,19 @@ impl Patch {
                 state.pending.push(Pending {
                     at: seconds.checked_add(connection.delay)?,
                     order,
-                    target: self.index(&connection.target)?,
+                    target,
                     action: Arc::clone(&scratch.actions[order]),
                 });
             }
         }
-        for output in &self.event_outputs {
-            if output.source.child == *source && output.source.port == port {
-                emitted.emit(OutputEvent {
-                    at: seconds,
-                    port: output.name.as_str(),
-                    stage: event.stage,
-                    activation: event.activation,
-                })?;
-            }
+        for &index in &routes.exports {
+            let output = &self.event_outputs[index];
+            emitted.emit(OutputEvent {
+                at: seconds,
+                port: output.name.as_str(),
+                stage: event.stage,
+                activation: event.activation,
+            })?;
         }
         Ok(())
     }
@@ -1163,6 +1005,7 @@ impl Patch {
             }
             _ => return Err(Error::Unsupported("unsupported Patch child command")),
         };
+        scratch.charge(scratch.stages.len())?;
         for indexed in &scratch.stages {
             let output = OutputEvent {
                 at: indexed.at,
@@ -1191,8 +1034,8 @@ impl Patch {
         scratch: &mut Scratch,
         emitted: &mut impl for<'a> EventSink<'a>,
     ) -> Result<(), Error> {
-        let mut processed = 0_usize;
         loop {
+            let before = scratch.processed;
             let within = |at: Time| if inclusive { at <= limit } else { at < limit };
             let mut next = state
                 .pending
@@ -1260,7 +1103,7 @@ impl Patch {
                             names: &scratch.names,
                         },
                     )?;
-                    processed += scratch.stages.len();
+                    scratch.charge(scratch.stages.len())?;
                     for indexed in &scratch.stages {
                         let event = OutputEvent {
                             at: indexed.at,
@@ -1272,9 +1115,10 @@ impl Patch {
                     }
                 }
             }
-            for &(at, index, marker, local) in &scratch.lfos {
+            for i in 0..scratch.lfos.len() {
+                let (at, index, marker, local) = scratch.lfos[i];
                 if at == seconds {
-                    processed += 1;
+                    scratch.charge(1)?;
                     let Node::LFO { markers, .. } = &self.children[index].node else {
                         unreachable!()
                     };
@@ -1307,7 +1151,7 @@ impl Patch {
             }
             for due_index in 0..scratch.due.len() {
                 let event = scratch.due[due_index].clone();
-                processed += 1;
+                scratch.charge(1)?;
                 if *event.action == ConnectionAction::Capture {
                     state.retained[event.target] = None;
                 } else {
@@ -1335,8 +1179,8 @@ impl Patch {
                     )?;
                 }
             }
-            if processed > 4096 {
-                return Err(Error::Capacity);
+            if before == scratch.processed {
+                return Err(Error::InvalidDefinition("clock mapping made no progress"));
             }
             state.at = seconds;
             state.cursor = seconds;
@@ -1357,10 +1201,11 @@ impl Patch {
                             names: &scratch.names,
                         },
                     )?;
-                    debug_assert!(
-                        scratch.stages.is_empty(),
-                        "scheduler must consume all Stage boundaries"
-                    );
+                    if !scratch.stages.is_empty() {
+                        return Err(Error::InvalidDefinition(
+                            "clock mapping skipped Stage events",
+                        ));
+                    }
                 }
             }
             state.cursor = limit;
@@ -1420,9 +1265,24 @@ struct PreparedEnvelope {
     commands: EnvelopeCommandStorage,
 }
 
-/// Working storage shared by every scheduler phase in one transaction. Preparing
-/// it allocates; processing Stage events and queued cues reuses these buffers.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Routes {
+    connections: Vec<(usize, usize)>,
+    exports: Vec<usize>,
+}
+
+#[derive(Debug, PartialEq)]
+struct BoundPatch {
+    body: Patch,
+    inputs: Vec<Vec<usize>>,
+    routes: Vec<BTreeMap<String, Routes>>,
+    outputs: Vec<usize>,
+}
+
+/// Reusable transaction buffers for every scheduler phase.
 struct Scratch {
+    bindings: Arc<BoundPatch>,
+    processed: usize,
     envelopes: Vec<Option<PreparedEnvelope>>,
     pending_limit: Option<usize>,
     signals: Vec<Option<f64>>,
@@ -1439,6 +1299,8 @@ struct Scratch {
 impl Clone for Scratch {
     fn clone(&self) -> Self {
         Self {
+            processed: 0,
+            bindings: Arc::clone(&self.bindings),
             envelopes: self.envelopes.clone(),
             pending_limit: self.pending_limit,
             signals: self.signals.clone(),
@@ -1461,115 +1323,12 @@ fn clone_buffer<T: Clone>(source: &Vec<T>) -> Vec<T> {
 }
 
 impl Scratch {
-    fn new(patch: &Patch, state: &mut PatchState) -> Result<Self, Error> {
-        state.check_definition(patch)?;
-        let mut envelopes = Vec::with_capacity(patch.children.len());
-        for (child, current) in patch.children.iter().zip(&mut state.children) {
-            envelopes.push(match (&child.node, current) {
-                (Node::Envelope(body), Some(ChildState::Envelope(current))) => {
-                    let commands = body.prepare_commands(current)?;
-                    let mut initial = body.initial(Time::ZERO)?;
-                    // Reuse the prepared command capacity for a fresh voice too.
-                    drop(body.prepare_commands(&mut initial)?);
-                    Some(PreparedEnvelope { initial, commands })
-                }
-                _ => None,
-            });
+    fn charge(&mut self, count: usize) -> Result<(), Error> {
+        self.processed += count;
+        if self.processed > 4096 {
+            return Err(Error::Capacity);
         }
-        let mut names: Vec<String> = ["done", "stage.done", "cycle", "turned"]
-            .into_iter()
-            .map(str::to_owned)
-            .collect();
-        for child in &patch.children {
-            names.push(child.name.clone());
-            match &child.node {
-                Node::LFO { markers, .. } => names.extend(markers.iter().map(|m| m.name.clone())),
-                Node::Stages(body) => {
-                    for stage in &body.stages {
-                        names.push(stage.name.clone());
-                        let markers = match &stage.body {
-                            Body::Envelope(e) => &e.markers,
-                            Body::LFO(_) => &stage.markers,
-                        };
-                        names.extend(markers.iter().map(|m| m.name.clone()));
-                    }
-                }
-                _ => {}
-            }
-        }
-        names.extend(patch.event_outputs.iter().map(|o| o.name.clone()));
-        names.sort();
-        names.dedup();
-        let markers = patch
-            .children
-            .iter()
-            .map(|c| match &c.node {
-                Node::LFO { markers, .. } => markers.len(),
-                _ => 0,
-            })
-            .sum();
-        let keys = patch
-            .connections
-            .iter()
-            .enumerate()
-            .map(|(i, c)| {
-                if matches!(c.probability, 0.0 | 1.0) {
-                    return 0;
-                }
-                let command = match &c.action {
-                    ConnectionAction::Capture => format!("capture-{}-{i}", c.target),
-                    ConnectionAction::Cue(_) => format!("cue-{i}"),
-                    _ => format!("start-{i}"),
-                };
-                let target = if c.action == ConnectionAction::Capture {
-                    state.name.clone()
-                } else {
-                    format!("patch-{}-{}", state.name, c.target)
-                };
-                stream_key(0, &format!("{target}:{command}"))
-            })
-            .collect();
-        Ok(Self {
-            envelopes,
-            sample_keys: patch
-                .children
-                .iter()
-                .map(|c| {
-                    if matches!(c.node, Node::SampleHold(_)) {
-                        stream_key(0, &format!("patch-{}-{}:sample-hold", state.name, c.name))
-                    } else {
-                        0
-                    }
-                })
-                .collect(),
-            pending_limit: None,
-            signals: vec![None; patch.children.len()],
-            edges: Vec::with_capacity(patch.children.len()),
-            names: names.into(),
-            stages: Vec::with_capacity(
-                if patch
-                    .children
-                    .iter()
-                    .any(|c| matches!(c.node, Node::Stages(_)))
-                {
-                    4096
-                } else {
-                    0
-                },
-            ),
-            lfos: Vec::with_capacity(markers),
-            due: Vec::with_capacity(if patch.connections.is_empty() {
-                0
-            } else {
-                4096
-            }),
-            actions: patch
-                .connections
-                .iter()
-                .map(|c| Arc::new(c.action.clone()))
-                .collect(),
-            keys,
-        })
+        Ok(())
     }
 }
 

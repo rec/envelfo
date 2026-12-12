@@ -76,8 +76,17 @@ impl Snapshot {
         if document.version != 1 {
             return Err(Error::Version(document.version));
         }
-        if let Self::Patch { definition, state } = &mut document.snapshot {
-            crate::patch::snapshot::bind(definition, state);
+        match &mut document.snapshot {
+            Self::Patch { definition, state } => {
+                crate::patch::snapshot::bind(definition, state).map_err(Error::Invalid)?
+            }
+            Self::Envelope { definition, state } => {
+                state.definition = Some(std::sync::Arc::new(definition.clone()))
+            }
+            Self::Stages { definition, state } => {
+                state.definition = Some(std::sync::Arc::new(definition.clone()))
+            }
+            _ => {}
         }
         document.snapshot.validate()?;
         Ok(document.snapshot)

@@ -196,3 +196,17 @@ def test_target_identifiers_and_resolutions_are_checked(
 ) -> None:
     with pytest.raises(ValidationError):
         midi.Mapping.model_validate({**mapping().model_dump(), 'target': target})
+
+
+@pytest.mark.parametrize('controller', [1, 33])
+def test_fine_cc_reserves_both_bytes_in_either_order(controller: int) -> None:
+    mappings = [
+        midi.Mapping(output='x', target=t, input_minimum=0, input_maximum=1)
+        for t in (
+            midi.CCTarget(channel=1, controller=controller),
+            midi.FineCCTarget(channel=1, controller=1),
+        )
+    ]
+    for order in (mappings, mappings[::-1]):
+        with pytest.raises(ValueError, match='distinct'):
+            midi.Mapper(mappings=order, byte_rate=100, burst_bytes=100)

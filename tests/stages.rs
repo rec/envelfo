@@ -477,3 +477,21 @@ fn marker(name: &str, position: Time) -> Marker {
 fn t(n: i64, d: i64) -> Time {
     Time::new(n, d).unwrap()
 }
+
+#[test]
+fn name_follows_original_state_and_changed_definitions_cannot_advance_it() {
+    let mut body = repeated(Playback::Once, false, None);
+    body.stages
+        .insert(0, stage("other", Body::Envelope(ramp())));
+    let mut state = body.initial(Time::ZERO).unwrap();
+    let saved = state.clone();
+    body.stages.swap(0, 1);
+    for size in [2, 1] {
+        body.stages.truncate(size);
+        assert_eq!(body.stage_name(&state), "sweep");
+        assert!(body.value(&state, Time::ONE).is_err());
+        assert!(body.next_event(&state, Time::ONE, true).is_err());
+        assert!(body.advance(&mut state, Time::ONE, None).is_err());
+        assert_eq!(state, saved);
+    }
+}

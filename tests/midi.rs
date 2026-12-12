@@ -248,3 +248,27 @@ fn configuration_rejects_reserved_targets_invalid_ranges_and_unusable_budgets() 
     assert!(Mapper::new(vec![mapping()], 100, 2).is_err());
     assert!(Mapper::new(vec![mapping(), mapping()], 100, 6).is_err());
 }
+
+#[test]
+fn fine_cc_reserves_both_bytes_in_either_order() {
+    for controller in [1, 33] {
+        let mut mappings = [
+            Target::ControlChange {
+                channel: 1,
+                controller,
+            },
+            Target::ControlChange14 {
+                channel: 1,
+                controller: 1,
+            },
+        ]
+        .map(|target| Mapping::new("x".into(), target, 0.0, 1.0, 0, None).unwrap());
+        for _ in 0..2 {
+            assert!(matches!(
+                Mapper::new(mappings.to_vec(), 100, 100),
+                Err(Error::Invalid(_))
+            ));
+            mappings.reverse();
+        }
+    }
+}

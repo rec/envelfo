@@ -962,3 +962,26 @@ def test_stage_cue_and_marker_crossings_are_partition_independent() -> None:
     ]
     assert pieces == whole.events
     assert envelfo_at(envelfo, state, Fraction(1)) == whole.value
+
+
+def test_finishing_cue_shares_the_natural_event_budget() -> None:
+    body = Stages(
+        initial_stage='wave',
+        stages=[
+            Stage(
+                name='wave',
+                envelfo=LFO(
+                    rate=1, markers=[Marker(name='tick', position=Fraction(1, 2))]
+                ),
+            )
+        ],
+        transitions=[
+            StageTransition(
+                from_stages=['wave'], event='cue.stop', action=FinishStage()
+            )
+        ],
+    )
+    state = initial_envelfo(body, Fraction(0))
+    cue = EnvelfoEvent(at=Fraction(4096), ordinal=0, action='cue', cue='stop')
+    with pytest.raises(ValueError, match='event capacity'):
+        advance_envelfo(body, state, cue.at, cue)

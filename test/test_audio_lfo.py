@@ -1,6 +1,7 @@
 from fractions import Fraction
 
 import pytest
+from ufor import oscillator
 from ufor.envelfo import LFO, Marker
 
 from envelfo.audio_lfo import AudioLFO, AudioLFOState
@@ -52,3 +53,14 @@ def test_parabolic_audio_lfo_preserves_phase_across_wrap_and_restore() -> None:
         (0.75, 1.0),
         (1.0, 1.0),
     ]
+
+
+@pytest.mark.parametrize('shape', list(oscillator.Waveform))
+@pytest.mark.parametrize('duty', [Fraction(0), Fraction(1, 2), Fraction(1)])
+def test_audio_waveforms_follow_ufor_across_wraps(
+    shape: oscillator.Waveform, duty: Fraction
+) -> None:
+    voice = AudioLFO(LFO(rate=1, shape=shape, duty_cycle=duty), 8)
+    for frame in range(17):
+        expected = oscillator.shape_value(shape, Fraction(frame % 8, 8), duty)
+        assert voice.step(1, 1)[0] == pytest.approx(expected)

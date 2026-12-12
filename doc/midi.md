@@ -1,6 +1,6 @@
 # MIDI output from named observations
 
-Enable Python support with `uv sync --extra midi`. Rust includes
+Enable Python support with `uv sync --no-editable --extra midi`. Rust includes
 `engelfo::midi` by default. Set `default-features = false` to omit middy.
 
 Map each output name to a CC, 14-bit CC, RPN or NRPN target. Give each mapping a
@@ -8,6 +8,11 @@ finite, increasing input range and optional integer output bounds. Supply all
 mapped values on each observation. Values outside their ranges are rejected.
 The mapper rounds to the nearest integer with ties to even, then suppresses
 values that match the last confirmed MIDI value.
+
+Give each destination one owner per channel. A 14-bit CC on controller
+`n` reserves both `n` and `n + 32`. The mapper rejects either overlap.
+Avoid writing those bytes elsewhere, since the mapper suppresses repeats
+based on the last confirmed value.
 
 ## Send and confirm
 

@@ -1247,6 +1247,7 @@ fn invalid_schedules_commands_overflow_and_capacity_leave_snapshot_unchanged() {
     let mut state = body
         .initial(Time::ZERO, "patch", 0, None, &Seconds)
         .unwrap();
+    body.settle(&mut state, Time::ONE, true, &Seconds).unwrap();
     let saved = state.clone();
     assert_eq!(
         body.advance(
@@ -1399,6 +1400,41 @@ fn clock_patch(action: ConnectionAction) -> Patch {
         }],
     }
 }
+#[test]
+fn inconsistent_inverse_clock_rolls_back_in_both_schedulers() {
+    struct Early;
+    impl ClockMapping for Early {
+        fn local_time(&self, _: &str, at: Time) -> Result<Time, Error> {
+            Ok(at)
+        }
+        fn host_time(&self, _: &str, _: Time) -> Result<Option<Time>, Error> {
+            Ok(Some(Time::ZERO))
+        }
+    }
+    let body = staged_patch();
+    let mut state = body
+        .initial(Time::ZERO, "patch", 0, None, &Seconds)
+        .unwrap();
+    let saved = state.clone();
+    let mut storage = body.prepare_storage(&mut state, 8, 8).unwrap();
+    assert!(
+        body.advance(&mut state, Time::ONE, Time::from_integer(2), &Early)
+            .is_err()
+    );
+    assert_eq!(state, saved);
+    assert!(
+        body.advance_into(
+            &mut state,
+            Time::ONE,
+            Time::from_integer(2),
+            &Early,
+            &mut storage
+        )
+        .is_err()
+    );
+    assert_eq!(state, saved);
+}
+
 fn staged_patch() -> Patch {
     let attack = Stages {
         initial_stage: "on".into(),
@@ -1560,4 +1596,117 @@ fn event(at: Time, ordinal: u64, command: ChildCommand) -> ChildEvent {
 }
 fn t(n: i64, d: i64) -> Time {
     Time::new(n, d).unwrap()
+}
+
+#[test]
+fn command_budget_includes_work_before_and_at_the_command() {
+    let body = clock_patch(ConnectionAction::Sample);
+    let mut state = body
+        .initial(Time::ZERO, "patch", 0, None, &Seconds)
+        .unwrap();
+    let saved = state.clone();
+    let at = t(8193, 4);
+    let result = body.command(
+        &mut state,
+        "held",
+        &event(at, 0, ChildCommand::Sample),
+        &Seconds,
+        true,
+    );
+    assert_eq!(result, Err(Error::Capacity));
+    assert_eq!(state, saved);
+}
+
+#[cfg(feature = "snapshots")]
+#[test]
+fn restored_sampled_attack_releases_without_freeing_tables() {
+    use engelfo::envelope::{EnvelopeCommand, ProgressTable};
+    use engelfo::snapshot::Snapshot;
+    let mut patch = captured_patch();
+    let Node::Envelope(body) = &mut patch.children[0].node else {
+        unreachable!()
+    };
+    body.release = std::mem::take(&mut body.segments);
+    body.segments.push(Segment {
+        duration: Some(Time::ONE),
+        to: 0.5,
+        curve: 0.0,
+        progress_table: Some(ProgressTable::new(&[0.0, 0.3, 1.0]).unwrap()),
+        approach: None,
+    });
+    let mut state = body.initial(Time::ZERO).unwrap();
+    body.command(
+        &mut state,
+        Time::ZERO,
+        0,
+        EnvelopeCommand::Playback(Command::NoteOn),
+    )
+    .unwrap();
+    let json = Snapshot::Envelope {
+        definition: body.clone(),
+        state,
+    }
+    .to_json()
+    .unwrap();
+    let Snapshot::Envelope {
+        definition,
+        mut state,
+    } = Snapshot::from_json(&json).unwrap()
+    else {
+        unreachable!()
+    };
+    let mut storage = definition.prepare_commands(&mut state).unwrap();
+    ALLOCATIONS.set(Some(0));
+    let result = definition.command_with_storage(
+        &mut state,
+        &mut storage,
+        t(1, 2),
+        0,
+        EnvelopeCommand::Playback(Command::NoteOff),
+    );
+    assert_eq!(ALLOCATIONS.replace(None), Some(0));
+    result.unwrap();
+
+    let mut state = patch
+        .initial(Time::ZERO, "table", 0, None, &Seconds)
+        .unwrap();
+    patch
+        .command(
+            &mut state,
+            "envelope",
+            &event(Time::ZERO, 0, ChildCommand::Playback(Command::NoteOn)),
+            &Seconds,
+            true,
+        )
+        .unwrap();
+    let json = Snapshot::Patch {
+        definition: patch,
+        state,
+    }
+    .to_json()
+    .unwrap();
+    let Snapshot::Patch {
+        definition,
+        mut state,
+    } = Snapshot::from_json(&json).unwrap()
+    else {
+        unreachable!()
+    };
+    let mut storage = definition.prepare_storage(&mut state, 0, 0).unwrap();
+    let command = ChildEvent {
+        at: t(1, 2),
+        ordinal: 0,
+        command: ChildCommand::Playback(Command::NoteOff),
+    };
+    ALLOCATIONS.set(Some(0));
+    let result = definition.command_into(
+        &mut state,
+        "envelope",
+        &command,
+        &Seconds,
+        true,
+        &mut storage,
+    );
+    assert_eq!(ALLOCATIONS.replace(None), Some(0));
+    result.unwrap();
 }
