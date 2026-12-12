@@ -4,16 +4,34 @@
         <loc>https://rec.github.io/envelfo/</loc>
       </url>
       <url>
-        <loc>https://rec.github.io/envelfo/extraction-audit/</loc>
+        <loc>https://rec.github.io/envelfo/envelopes/</loc>
+      </url>
+      <url>
+        <loc>https://rec.github.io/envelfo/lfo/</loc>
       </url>
       <url>
         <loc>https://rec.github.io/envelfo/midi/</loc>
+      </url>
+      <url>
+        <loc>https://rec.github.io/envelfo/patches/</loc>
       </url>
       <url>
         <loc>https://rec.github.io/envelfo/performance/</loc>
       </url>
       <url>
         <loc>https://rec.github.io/envelfo/reference/envelfo/</loc>
+      </url>
+      <url>
+        <loc>https://rec.github.io/envelfo/reference/envelfo/_stage_boundaries/</loc>
+      </url>
+      <url>
+        <loc>https://rec.github.io/envelfo/reference/envelfo/_stage_preparation/</loc>
+      </url>
+      <url>
+        <loc>https://rec.github.io/envelfo/reference/envelfo/audio_lfo/</loc>
+      </url>
+      <url>
+        <loc>https://rec.github.io/envelfo/reference/envelfo/callback_envelope/</loc>
       </url>
       <url>
         <loc>https://rec.github.io/envelfo/reference/envelfo/midi/</loc>
@@ -26,5 +44,8 @@
       </url>
       <url>
         <loc>https://rec.github.io/envelfo/reference/envelfo/runtime/</loc>
+      </url>
+      <url>
+        <loc>https://rec.github.io/envelfo/reference/envelfo/stage_capture/</loc>
       </url>
 </urlset>
