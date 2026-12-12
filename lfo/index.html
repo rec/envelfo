@@ -28,7 +28,7 @@
     
     
       
-        <title>Low-frequency oscillators - envelfo</title>
+        <title>LFO and AudioLFO - envelfo</title>
       
     
     
@@ -106,7 +106,7 @@
         <div class="md-header__topic" data-md-component="header-topic">
           <span class="md-ellipsis">
             
-              Low-frequency oscillators
+              LFO and AudioLFO
             
           </span>
         </div>
@@ -211,7 +211,7 @@
   <span class="md-ellipsis">
     
   
-  Envelopes
+  Envelope
 
     
   </span>
@@ -246,7 +246,7 @@
   <span class="md-ellipsis">
     
   
-  Low-frequency oscillators
+  LFO and AudioLFO
 
     
   </span>
@@ -263,7 +263,7 @@
   <span class="md-ellipsis">
     
   
-  Low-frequency oscillators
+  LFO and AudioLFO
 
     
   </span>
@@ -289,10 +289,32 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#changing-speed-as-you-play" class="md-nav__link">
+  <a href="#reading-an-lfo" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Changing speed as you play
+        Reading an LFO
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#choosing-the-clock" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Choosing the clock
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#driving-a-voice-frame-by-frame" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Driving a voice frame by frame
       </span>
     </span>
   </a>
@@ -321,7 +343,7 @@
   <span class="md-ellipsis">
     
   
-  MIDI expression
+  MIDI Mapper
 
     
   </span>
@@ -347,7 +369,7 @@
   <span class="md-ellipsis">
     
   
-  Patches
+  Patch
 
     
   </span>
@@ -373,7 +395,7 @@
   <span class="md-ellipsis">
     
   
-  Rust audio callbacks
+  Rust Patch playback
 
     
   </span>
@@ -815,10 +837,32 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#changing-speed-as-you-play" class="md-nav__link">
+  <a href="#reading-an-lfo" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Changing speed as you play
+        Reading an LFO
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#choosing-the-clock" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Choosing the clock
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#driving-a-voice-frame-by-frame" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Driving a voice frame by frame
       </span>
     </span>
   </a>
@@ -842,62 +886,64 @@
                   
 
 
-<h1 id="low-frequency-oscillators">Low-frequency oscillators<a class="headerlink" href="#low-frequency-oscillators" title="Permanent link">&para;</a></h1>
-<p>A low-frequency oscillator (LFO) repeats a shape over and over.
-Use it to vary the volume of a held note and you hear <strong>tremolo</strong>.
-Vary the pitch instead and you hear <strong>vibrato</strong>.</p>
-<p>For a gentle tremolo, let the volume swing between half and full.
-The <strong>center</strong> is the midpoint, 0.75. The <strong>depth</strong> is how far the
-wave travels on either side of that midpoint, 0.25.</p>
+<h1 id="lfo-and-audiolfo">LFO and AudioLFO<a class="headerlink" href="#lfo-and-audiolfo" title="Permanent link">&para;</a></h1>
+<p><code>LFO</code> defines a waveform and its timing. For occasional parameter
+changes, send timestamped commands and read the signal at any later
+time. For a rate or depth that changes every audio frame, give the
+same definition to <code>AudioLFO</code>.</p>
+<h2 id="reading-an-lfo">Reading an LFO<a class="headerlink" href="#reading-an-lfo" title="Permanent link">&para;</a></h2>
+<p>The default <code>LFO</code> starts a sine wave at phase zero when you create
+its state. Phase is in turns. The result has two parts.</p>
+<ul>
+<li><code>value</code> is <code>center + depth * waveform</code>. The defaults give a range
+  of −1 to 1. Both extremes must stay within that range.</li>
+<li><code>weight</code> is zero during <code>delay</code>, then rises to one over <code>fade_in</code>.
+  Phase advances throughout. For a nonlinear mapping, map the value
+  first, then use the weight to blend in the result.</li>
+</ul>
+<p>A rate command changes the speed from the command time onward.
+Here the oscillator reaches a quarter turn, then stops at the peak.</p>
 <div class="language-python highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">fractions</span><span class="w"> </span><span class="kn">import</span> <span class="n">Fraction</span>
 </span><span id="__span-0-2"><a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>
-</span><span id="__span-0-3"><a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="kn">from</span><span class="w"> </span><span class="nn">envelfo.runtime</span><span class="w"> </span><span class="kn">import</span> <span class="n">envelfo_at</span><span class="p">,</span> <span class="n">initial_envelfo</span>
-</span><span id="__span-0-4"><a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="kn">from</span><span class="w"> </span><span class="nn">ufor.envelfo</span><span class="w"> </span><span class="kn">import</span> <span class="n">LFO</span>
+</span><span id="__span-0-3"><a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="kn">from</span><span class="w"> </span><span class="nn">envelfo.runtime</span><span class="w"> </span><span class="kn">import</span> <span class="n">envelfo_at</span><span class="p">,</span> <span class="n">envelfo_event</span><span class="p">,</span> <span class="n">initial_envelfo</span>
+</span><span id="__span-0-4"><a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="kn">from</span><span class="w"> </span><span class="nn">ufor.envelfo</span><span class="w"> </span><span class="kn">import</span> <span class="n">LFO</span><span class="p">,</span> <span class="n">EnvelfoEvent</span>
 </span><span id="__span-0-5"><a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>
-</span><span id="__span-0-6"><a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="n">tremolo</span> <span class="o">=</span> <span class="n">LFO</span><span class="p">(</span><span class="n">rate</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span> <span class="n">center</span><span class="o">=</span><span class="mf">0.75</span><span class="p">,</span> <span class="n">depth</span><span class="o">=</span><span class="mf">0.25</span><span class="p">)</span>
-</span><span id="__span-0-7"><a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="n">state</span> <span class="o">=</span> <span class="n">initial_envelfo</span><span class="p">(</span><span class="n">tremolo</span><span class="p">,</span> <span class="n">Fraction</span><span class="p">(</span><span class="mi">0</span><span class="p">))</span>
-</span><span id="__span-0-8"><a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>
-</span><span id="__span-0-9"><a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a><span class="k">for</span> <span class="n">quarter</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">5</span><span class="p">):</span>
-</span><span id="__span-0-10"><a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>    <span class="nb">print</span><span class="p">(</span><span class="n">envelfo_at</span><span class="p">(</span><span class="n">tremolo</span><span class="p">,</span> <span class="n">state</span><span class="p">,</span> <span class="n">Fraction</span><span class="p">(</span><span class="n">quarter</span><span class="p">,</span> <span class="mi">4</span><span class="p">))</span><span class="o">.</span><span class="n">value</span><span class="p">)</span>
+</span><span id="__span-0-6"><a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="n">wave</span> <span class="o">=</span> <span class="n">LFO</span><span class="p">(</span><span class="n">rate</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span> <span class="n">fade_in</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
+</span><span id="__span-0-7"><a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="n">state</span> <span class="o">=</span> <span class="n">initial_envelfo</span><span class="p">(</span><span class="n">wave</span><span class="p">,</span> <span class="n">Fraction</span><span class="p">(</span><span class="mi">0</span><span class="p">))</span>
+</span><span id="__span-0-8"><a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a><span class="n">stop</span> <span class="o">=</span> <span class="n">EnvelfoEvent</span><span class="p">(</span><span class="n">at</span><span class="o">=</span><span class="n">Fraction</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="mi">4</span><span class="p">),</span> <span class="n">ordinal</span><span class="o">=</span><span class="mi">0</span><span class="p">,</span> <span class="n">action</span><span class="o">=</span><span class="s2">"rate"</span><span class="p">,</span> <span class="n">rate</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span>
+</span><span id="__span-0-9"><a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a><span class="n">state</span> <span class="o">=</span> <span class="n">envelfo_event</span><span class="p">(</span><span class="n">wave</span><span class="p">,</span> <span class="n">state</span><span class="p">,</span> <span class="n">stop</span><span class="p">)</span>
+</span><span id="__span-0-10"><a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a><span class="n">sample</span> <span class="o">=</span> <span class="n">envelfo_at</span><span class="p">(</span><span class="n">wave</span><span class="p">,</span> <span class="n">state</span><span class="p">,</span> <span class="n">Fraction</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="mi">2</span><span class="p">))</span>
+</span><span id="__span-0-11"><a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a><span class="nb">print</span><span class="p">(</span><span class="n">sample</span><span class="o">.</span><span class="n">value</span><span class="p">,</span> <span class="n">sample</span><span class="o">.</span><span class="n">weight</span><span class="p">)</span>  <span class="c1"># 1.0 0.5</span>
 </span></code></pre></div>
-<p>The default sine wave starts in the middle and rises. At one cycle per
-second, the five readings trace a whole cycle.</p>
-<table>
-<thead>
-<tr>
-<th>Seconds</th>
-<th>0</th>
-<th>¼</th>
-<th>½</th>
-<th>¾</th>
-<th>1</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td>Volume</td>
-<td>0.75</td>
-<td>1</td>
-<td>0.75</td>
-<td>0.5</td>
-<td>0.75</td>
-</tr>
-</tbody>
-</table>
-<p>Change <code>rate</code> to 5 for five pulses a second. The loudest and quietest
-points stay the same.</p>
-<h2 id="changing-speed-as-you-play">Changing speed as you play<a class="headerlink" href="#changing-speed-as-you-play" title="Permanent link">&para;</a></h2>
-<p>The position within a cycle is its <strong>phase</strong>. To change speed without
-jumping to a different phase, step the oscillator once per audio frame.</p>
+<p>With the default <code>reset="trigger"</code>, a note-on restores the starting
+phase and restarts the delay and fade. Use <code>reset="free"</code> to keep
+running across notes or <code>reset="transport"</code> to restart on a transport
+command instead.</p>
+<h2 id="choosing-the-clock">Choosing the clock<a class="headerlink" href="#choosing-the-clock" title="Permanent link">&para;</a></h2>
+<p>By default, pass times in seconds and a rate in Hz. With
+<code>clock="beats"</code>, pass elapsed beats and a rate in cycles per beat.
+Both measure progress from the voice’s own start.</p>
+<p>To lock all voices to song position, use a beat clock with
+<code>position_driver="transport"</code> and <code>reset="transport"</code>. Pass the song
+beat to <code>envelfo_at</code>. A seek moves the wave and a stationary beat
+holds it. This mode has no delay or fade.</p>
+<p>For a voice that should oscillate while stopped, set <code>stopped_rate_hz</code>.
+Then pass host seconds and a <code>tempo_map</code> to <code>envelfo_at</code>. While stopped,
+phase follows accumulated stopped time since voice start. On resuming
+it follows song position again.</p>
+<h2 id="driving-a-voice-frame-by-frame">Driving a voice frame by frame<a class="headerlink" href="#driving-a-voice-frame-by-frame" title="Permanent link">&para;</a></h2>
+<p><code>AudioLFO</code> takes an elapsed seconds-clock definition without markers.
+Supply both effective parameters on every frame, even if only one
+changes. Use this path without timestamped commands on that voice.</p>
 <div class="language-python highlight"><pre><span></span><code><span id="__span-1-1"><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">envelfo.audio_lfo</span><span class="w"> </span><span class="kn">import</span> <span class="n">AudioLFO</span>
-</span><span id="__span-1-2"><a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>
-</span><span id="__span-1-3"><a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a><span class="n">voice</span> <span class="o">=</span> <span class="n">AudioLFO</span><span class="p">(</span><span class="n">tremolo</span><span class="p">,</span> <span class="mi">48_000</span><span class="p">)</span>
-</span><span id="__span-1-4"><a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a><span class="n">level</span><span class="p">,</span> <span class="n">weight</span> <span class="o">=</span> <span class="n">voice</span><span class="o">.</span><span class="n">step</span><span class="p">(</span><span class="mi">5</span><span class="p">,</span> <span class="mf">0.25</span><span class="p">)</span>
+</span><span id="__span-1-2"><a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="kn">from</span><span class="w"> </span><span class="nn">ufor.envelfo</span><span class="w"> </span><span class="kn">import</span> <span class="n">LFO</span>
+</span><span id="__span-1-3"><a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a>
+</span><span id="__span-1-4"><a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a><span class="n">voice</span> <span class="o">=</span> <span class="n">AudioLFO</span><span class="p">(</span><span class="n">LFO</span><span class="p">(</span><span class="n">rate</span><span class="o">=</span><span class="mi">1</span><span class="p">),</span> <span class="mi">48_000</span><span class="p">)</span>
+</span><span id="__span-1-5"><a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a><span class="n">value</span><span class="p">,</span> <span class="n">weight</span> <span class="o">=</span> <span class="n">voice</span><span class="o">.</span><span class="n">step</span><span class="p">(</span><span class="n">rate_hz</span><span class="o">=</span><span class="mf">1.25</span><span class="p">,</span> <span class="n">depth</span><span class="o">=</span><span class="mf">0.8</span><span class="p">)</span>
 </span></code></pre></div>
-<p>Each call reads the current level, then advances the phase at the
-given rate. A rate of zero freezes the wave where it is. With a delay
-or fade-in, use <code>weight</code> to blend from the original volume to the
-tremolo volume.</p>
+<p>Each call samples the current phase with this frame’s depth, then
+advances phase at this frame’s rate. A zero rate still advances the
+delay and fade.</p>
 
 
 

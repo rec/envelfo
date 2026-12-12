@@ -28,7 +28,7 @@
     
     
       
-        <title>MIDI expression - envelfo</title>
+        <title>MIDI Mapper - envelfo</title>
       
     
     
@@ -106,7 +106,7 @@
         <div class="md-header__topic" data-md-component="header-topic">
           <span class="md-ellipsis">
             
-              MIDI expression
+              MIDI Mapper
             
           </span>
         </div>
@@ -211,7 +211,7 @@
   <span class="md-ellipsis">
     
   
-  Envelopes
+  Envelope
 
     
   </span>
@@ -237,7 +237,7 @@
   <span class="md-ellipsis">
     
   
-  Low-frequency oscillators
+  LFO and AudioLFO
 
     
   </span>
@@ -272,7 +272,7 @@
   <span class="md-ellipsis">
     
   
-  MIDI expression
+  MIDI Mapper
 
     
   </span>
@@ -289,7 +289,7 @@
   <span class="md-ellipsis">
     
   
-  MIDI expression
+  MIDI Mapper
 
     
   </span>
@@ -315,10 +315,21 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#sending-changes" class="md-nav__link">
+  <a href="#mapping-a-signal" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Sending changes
+        Mapping a signal
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#confirming-delivery" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Confirming delivery
       </span>
     </span>
   </a>
@@ -347,7 +358,7 @@
   <span class="md-ellipsis">
     
   
-  Patches
+  Patch
 
     
   </span>
@@ -373,7 +384,7 @@
   <span class="md-ellipsis">
     
   
-  Rust audio callbacks
+  Rust Patch playback
 
     
   </span>
@@ -815,10 +826,21 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#sending-changes" class="md-nav__link">
+  <a href="#mapping-a-signal" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Sending changes
+        Mapping a signal
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#confirming-delivery" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Confirming delivery
       </span>
     </span>
   </a>
@@ -842,36 +864,41 @@
                   
 
 
-<h1 id="midi-expression">MIDI expression<a class="headerlink" href="#midi-expression" title="Permanent link">&para;</a></h1>
-<p>A keyboard’s expression pedal lets you swell or fade a note while
-you play. On a synthesizer that responds to MIDI controller 11, you
-can do the same thing with an envelope or LFO.</p>
-<p>The <a href="../patches/">Patch example</a> produces an expression level from 0 to 1.
-A MIDI controller takes whole numbers from 0 to 127. The mapper scales
-the level to that range and rounds to the nearest step.</p>
+<h1 id="midi-mapper">MIDI Mapper<a class="headerlink" href="#midi-mapper" title="Permanent link">&para;</a></h1>
+<p><code>Mapper</code> turns named signals into a batch of MIDI messages.
+You can pass <code>result.values</code> from a <a href="../patches/">Patch</a> directly.
+Your program owns the connection and sends the batch. Keep one mapper
+per connection so it can track what the receiver has heard.</p>
 <p>Install the MIDI extra with <code>uv sync --no-editable --extra midi</code> from
 the project root.</p>
+<h2 id="mapping-a-signal">Mapping a signal<a class="headerlink" href="#mapping-a-signal" title="Permanent link">&para;</a></h2>
+<p>Each <code>Mapping</code> names an input, its range and a destination. Here the
+input is bipolar and the destination is CC 1. Zero maps to the middle
+of the controller range. Values outside the declared input range raise
+an error.</p>
 <div class="language-python highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">fractions</span><span class="w"> </span><span class="kn">import</span> <span class="n">Fraction</span>
 </span><span id="__span-0-2"><a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>
 </span><span id="__span-0-3"><a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="kn">from</span><span class="w"> </span><span class="nn">envelfo.midi</span><span class="w"> </span><span class="kn">import</span> <span class="n">CCTarget</span><span class="p">,</span> <span class="n">Mapper</span><span class="p">,</span> <span class="n">Mapping</span>
 </span><span id="__span-0-4"><a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>
-</span><span id="__span-0-5"><a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a><span class="n">pedal</span> <span class="o">=</span> <span class="n">CCTarget</span><span class="p">(</span><span class="n">channel</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span> <span class="n">controller</span><span class="o">=</span><span class="mi">11</span><span class="p">)</span>
-</span><span id="__span-0-6"><a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="n">level</span> <span class="o">=</span> <span class="n">Mapping</span><span class="p">(</span><span class="n">output</span><span class="o">=</span><span class="s2">"expression"</span><span class="p">,</span> <span class="n">target</span><span class="o">=</span><span class="n">pedal</span><span class="p">,</span> <span class="n">input_minimum</span><span class="o">=</span><span class="mi">0</span><span class="p">,</span> <span class="n">input_maximum</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
-</span><span id="__span-0-7"><a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="n">mapper</span> <span class="o">=</span> <span class="n">Mapper</span><span class="p">(</span><span class="n">mappings</span><span class="o">=</span><span class="p">[</span><span class="n">level</span><span class="p">],</span> <span class="n">byte_rate</span><span class="o">=</span><span class="mi">1000</span><span class="p">,</span> <span class="n">burst_bytes</span><span class="o">=</span><span class="mi">64</span><span class="p">)</span>
+</span><span id="__span-0-5"><a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a><span class="n">wheel</span> <span class="o">=</span> <span class="n">CCTarget</span><span class="p">(</span><span class="n">channel</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span> <span class="n">controller</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
+</span><span id="__span-0-6"><a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="n">route</span> <span class="o">=</span> <span class="n">Mapping</span><span class="p">(</span><span class="n">output</span><span class="o">=</span><span class="s2">"vibrato"</span><span class="p">,</span> <span class="n">target</span><span class="o">=</span><span class="n">wheel</span><span class="p">,</span> <span class="n">input_minimum</span><span class="o">=-</span><span class="mi">1</span><span class="p">,</span> <span class="n">input_maximum</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
+</span><span id="__span-0-7"><a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="n">mapper</span> <span class="o">=</span> <span class="n">Mapper</span><span class="p">(</span><span class="n">mappings</span><span class="o">=</span><span class="p">[</span><span class="n">route</span><span class="p">],</span> <span class="n">byte_rate</span><span class="o">=</span><span class="mi">1000</span><span class="p">,</span> <span class="n">burst_bytes</span><span class="o">=</span><span class="mi">64</span><span class="p">)</span>
 </span><span id="__span-0-8"><a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>
-</span><span id="__span-0-9"><a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a><span class="n">batch</span> <span class="o">=</span> <span class="n">mapper</span><span class="o">.</span><span class="n">prepare</span><span class="p">(</span><span class="n">at</span><span class="o">=</span><span class="n">Fraction</span><span class="p">(</span><span class="mi">0</span><span class="p">),</span> <span class="n">values</span><span class="o">=</span><span class="p">{</span><span class="s2">"expression"</span><span class="p">:</span> <span class="mf">0.5</span><span class="p">})</span>
+</span><span id="__span-0-9"><a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a><span class="n">batch</span> <span class="o">=</span> <span class="n">mapper</span><span class="o">.</span><span class="n">prepare</span><span class="p">(</span><span class="n">at</span><span class="o">=</span><span class="n">Fraction</span><span class="p">(</span><span class="mi">0</span><span class="p">),</span> <span class="n">values</span><span class="o">=</span><span class="p">{</span><span class="s2">"vibrato"</span><span class="p">:</span> <span class="mf">0.0</span><span class="p">})</span>
 </span><span id="__span-0-10"><a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a><span class="nb">print</span><span class="p">(</span><span class="n">batch</span><span class="o">.</span><span class="n">messages</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="o">.</span><span class="n">value</span><span class="p">)</span>  <span class="c1"># 64</span>
 </span></code></pre></div>
-<h2 id="sending-changes">Sending changes<a class="headerlink" href="#sending-changes" title="Permanent link">&para;</a></h2>
-<p>Use one mapper per MIDI connection. At each tick, pass the current
-time in seconds and the Patch’s <code>result.values</code> to <code>prepare</code>. Your
-program sends the messages in <code>batch.messages</code> in order.</p>
-<p>Once the send succeeds, call <code>mapper.confirm(batch)</code>. Now the mapper
-knows the instrument is at 64. If the next level also rounds to 64,
-there’s nothing to send. Confirm empty batches too.</p>
-<p>If you lose the connection mid-batch, call <code>mapper.report_loss()</code>.
-After reconnecting, call <code>mapper.restart()</code> so the next batch sends
-every mapped value again.</p>
+<p>The example budgets 1,000 MIDI bytes per second with bursts of up to
+64 bytes. Allow enough room for every destination in the first batch.
+If a batch exceeds the available budget, <code>prepare</code> raises <code>OverflowError</code>
+and returns no partial batch.</p>
+<h2 id="confirming-delivery">Confirming delivery<a class="headerlink" href="#confirming-delivery" title="Permanent link">&para;</a></h2>
+<p>Pass all mapped signals to <code>prepare</code> at each observation, in host
+seconds. Send <code>batch.messages</code> in order. Call <code>mapper.confirm(batch)</code>
+once delivery succeeds, before preparing another batch.</p>
+<p>The mapper skips values that round to the last confirmed MIDI value.
+Confirm even an empty batch. If delivery is uncertain, call
+<code>mapper.report_loss()</code>. Once the connection is ready, call
+<code>mapper.restart()</code> to resend all destinations at the next observation.</p>
 
 
 
