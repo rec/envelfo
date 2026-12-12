@@ -1,46 +1,61 @@
-# Patches
+# Patch
 
-A Patch connects signals by name. Think of one LFO driving two controls.
-You might want the full wave for pitch, where negative values bend the
-note down, and a wave that stays positive for volume.
+A `Patch` gives a group of generators and processors a shared clock
+and a set of named outputs. There are two ways to connect its children.
+A **signal** supplies a value when you read the Patch. An **event**
+sends a command at a particular time.
 
-Here we keep the original wave for pitch and make a second signal for
-[MIDI expression](midi.md). The default LFO runs from −1 to 1.
-Multiplying by 0.5 and adding 0.5 gives us a level from 0 to 1.
+## Naming signals and events
+
+In this Patch, `wave` feeds both a continuous output and a threshold
+detector. The host sees the signal as `vibrato` and the detector’s
+rising edge as `accent`.
 
 ```python
-from ufor.envelfo import Affine, LFO, Patch
+from ufor.envelfo import LFO, Patch, Threshold
 
 patch = Patch(
     envelfos={
         "wave": LFO(rate=1),
-        "level": Affine(input="wave", scale=0.5, offset=0.5),
+        "gate": Threshold(input="wave", lower=0, upper=0.5),
     },
-    outputs={"pitch": "wave", "expression": "level"},
+    outputs={"vibrato": "wave"},
+    event_outputs={"accent": "gate.rising"},
 )
 ```
 
-The connection is `input="wave"`. Both outputs now follow the same
-oscillator. Change its speed and they stay in step.
+Within the Patch, refer to children by their names in `envelfos`.
+For a generator, the signal is its value multiplied by its activation
+weight. Use `events` to route a port such as `gate.rising` to another
+child’s command. Use `event_outputs` to expose it to the host.
 
-## Reading the outputs
+## When does an event arrive?
 
-Your program decides when to read the Patch. Here it reads both
-outputs at time zero and can deliver any new threshold events on
-the next tick, 10 milliseconds later.
+`advance_patch` processes pending events through the requested time,
+then samples the signals once. Times are in host seconds. Supply
+`next_delivery` as the earliest later time your host can act on an
+edge detected by this sample.
 
 ```python
 from fractions import Fraction
 
 from envelfo.patch import advance_patch, initial_patch
 
-tick = Fraction(1, 100)
+tick = Fraction(1, 4)
 state = initial_patch(patch, Fraction(0))
-result = advance_patch(patch, state, Fraction(0), next_delivery=tick)
-print(result.values)  # {'pitch': 0.0, 'expression': 0.5}
-state = result.state
+first = advance_patch(patch, state, Fraction(0), next_delivery=tick)
+second = advance_patch(patch, first.state, tick, next_delivery=2 * tick)
+
+print(second.values)          # {'vibrato': 1.0}
+print(second.events[0].port)  # accent
+print(second.events[0].at)    # 1/2
 ```
 
-Keep the returned state for the next tick. A quarter second into the
-cycle, both outputs reach 1. Three quarters in, pitch reaches −1
-and expression reaches 0.
+The first reading initializes the detector silently. At ¼ second the
+wave is above the upper threshold. The result already contains the
+event, dated ½ second. A pulse entirely between readings can go
+undetected, so your sampling interval matters.
+
+Keep `second.state` for the next call. To send a command such as
+`note_on` to a child between readings, use `patch_event`. Initializing
+the Patch sends no note-on.

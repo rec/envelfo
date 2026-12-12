@@ -1,39 +1,45 @@
-# MIDI expression
+# MIDI Mapper
 
-A keyboard’s expression pedal lets you swell or fade a note while
-you play. On a synthesizer that responds to MIDI controller 11, you
-can do the same thing with an envelope or LFO.
-
-The [Patch example](patches.md) produces an expression level from 0 to 1.
-A MIDI controller takes whole numbers from 0 to 127. The mapper scales
-the level to that range and rounds to the nearest step.
+`Mapper` turns named signals into a batch of MIDI messages.
+You can pass `result.values` from a [Patch](patches.md) directly.
+Your program owns the connection and sends the batch. Keep one mapper
+per connection so it can track what the receiver has heard.
 
 Install the MIDI extra with `uv sync --no-editable --extra midi` from
 the project root.
+
+## Mapping a signal
+
+Each `Mapping` names an input, its range and a destination. Here the
+input is bipolar and the destination is CC 1. Zero maps to the middle
+of the controller range. Values outside the declared input range raise
+an error.
 
 ```python
 from fractions import Fraction
 
 from envelfo.midi import CCTarget, Mapper, Mapping
 
-pedal = CCTarget(channel=1, controller=11)
-level = Mapping(output="expression", target=pedal, input_minimum=0, input_maximum=1)
-mapper = Mapper(mappings=[level], byte_rate=1000, burst_bytes=64)
+wheel = CCTarget(channel=1, controller=1)
+route = Mapping(output="vibrato", target=wheel, input_minimum=-1, input_maximum=1)
+mapper = Mapper(mappings=[route], byte_rate=1000, burst_bytes=64)
 
-batch = mapper.prepare(at=Fraction(0), values={"expression": 0.5})
+batch = mapper.prepare(at=Fraction(0), values={"vibrato": 0.0})
 print(batch.messages[0].value)  # 64
 ```
 
-## Sending changes
+The example budgets 1,000 MIDI bytes per second with bursts of up to
+64 bytes. Allow enough room for every destination in the first batch.
+If a batch exceeds the available budget, `prepare` raises `OverflowError`
+and returns no partial batch.
 
-Use one mapper per MIDI connection. At each tick, pass the current
-time in seconds and the Patch’s `result.values` to `prepare`. Your
-program sends the messages in `batch.messages` in order.
+## Confirming delivery
 
-Once the send succeeds, call `mapper.confirm(batch)`. Now the mapper
-knows the instrument is at 64. If the next level also rounds to 64,
-there’s nothing to send. Confirm empty batches too.
+Pass all mapped signals to `prepare` at each observation, in host
+seconds. Send `batch.messages` in order. Call `mapper.confirm(batch)`
+once delivery succeeds, before preparing another batch.
 
-If you lose the connection mid-batch, call `mapper.report_loss()`.
-After reconnecting, call `mapper.restart()` so the next batch sends
-every mapped value again.
+The mapper skips values that round to the last confirmed MIDI value.
+Confirm even an empty batch. If delivery is uncertain, call
+`mapper.report_loss()`. Once the connection is ready, call
+`mapper.restart()` to resend all destinations at the next observation.

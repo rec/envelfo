@@ -1,70 +1,58 @@
-# Envelopes
+# Envelope
 
-Pluck a string and the sound starts loud and dies away. Bow the same
-string and you can swell into a note, hold it, then let it fade.
-The shape of that change over time is an **envelope**.
+An `Envelope` defines two sequences of segments. Playback follows
+`segments` until a note-off switches it to `release`. Each `Segment`
+specifies an absolute target (`to`) and the time to get there from
+the preceding level. The defaults are linear interpolation, an initial
+level of zero and a clock in seconds.
 
-Here the envelope controls volume. A level of 0 means silence and 1
-means full volume. You could use the same shape to open and close a filter.
+## What starts playback?
 
-```text
-level
-  1            /\
-              /  \
-             /     \
-0.5         /        \______
-           /                 \
-          /                    \
-  0      /                       \____
-         0     1     2     3     4   seconds
-      key down          key up
-```
+Adding a release changes when the envelope starts.
 
-This shape has four parts, often called **ADSR**. The **attack** rises
-to full volume. The **decay** falls to half volume. **Sustain** is the
-level you hear while you hold the key. The **release** fades to silence
-when you let go.
+- With only `segments`, playback starts at the time you pass to
+  `initial_envelfo`.
+- With a nonempty `release`, the envelope waits at `initial` for
+  `note_on`. After the last main segment it holds that level until
+  `note_off`.
+- Set `start="event"` to wait for an explicit `start` command.
+  A `note_on` then has no effect.
 
-## Drawing the shape
+## Releasing partway through a segment
 
-Each segment says where to go (`to`) and how long to take (`duration`,
-in seconds). The envelope starts at zero and moves in straight lines
-by default.
-
-```python
-from ufor.envelfo import Envelope
-from ufor.segments import Segment
-
-volume = Envelope(
-    segments=[Segment(duration=1, to=1), Segment(duration=1, to=0.5)],
-    release=[Segment(duration=1, to=0)],
-)
-```
-
-There’s no sustain segment. The envelope holds the last level until
-you release the key. If you let go during the attack, the release starts
-immediately from the level you’ve reached.
-
-## Playing a note
-
-Each note has its own state. Keep the new state each time the key goes
-down or up. Between those events you can read the level at any time.
+`note_off` takes the level at the event time, even if you never sampled
+the envelope there. The first release segment starts at that level
+and runs for its full duration.
 
 ```python
 from fractions import Fraction
 
 from envelfo.runtime import envelfo_at, envelfo_event, initial_envelfo
-from ufor.envelfo import EnvelfoEvent
+from ufor.envelfo import Envelope, EnvelfoEvent
+from ufor.segments import Segment
 
-state = initial_envelfo(volume, Fraction(0))
-down = EnvelfoEvent(at=0, ordinal=0, action="note_on")
-up = EnvelfoEvent(at=3, ordinal=0, action="note_off")
+env = Envelope(
+    segments=[Segment(duration=1, to=1)],
+    release=[Segment(duration=1, to=0)],
+)
+state = initial_envelfo(env, Fraction(0))
+on = EnvelfoEvent(at=0, ordinal=0, action="note_on")
+off = EnvelfoEvent(at=Fraction(1, 2), ordinal=0, action="note_off")
 
-state = envelfo_event(volume, state, down)
-print(envelfo_at(volume, state, Fraction(2)).value)     # 0.5
-state = envelfo_event(volume, state, up)
-print(envelfo_at(volume, state, Fraction(7, 2)).value)  # 0.25
+state = envelfo_event(env, state, on)
+state = envelfo_event(env, state, off)
+print(envelfo_at(env, state, Fraction(1)).value)  # 0.25
 ```
 
-At 3½ seconds we’re halfway through the release, so the level has
-fallen from half volume to a quarter.
+The note ends its attack at 0.5. At one second the release is halfway
+from 0.5 to zero. It finishes at 1.5 seconds.
+
+## Reusing a voice
+
+`envelfo_at` reads the level without changing state. Keep the state
+returned by each `envelfo_event` call. For commands at the same time,
+use increasing ordinals.
+
+A new note-on during release restarts the main sequence from the current
+level by default. Choose `retrigger="reset"` to restart from `initial`
+or `retrigger="ignore"` to leave a running or held envelope alone.

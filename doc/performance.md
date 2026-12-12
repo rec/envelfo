@@ -1,15 +1,16 @@
-# Rust audio callbacks
+# Rust Patch playback
 
-An audio callback has until the next block is due to finish its work.
-At 48 kHz, a block of 48 frames gives you just one millisecond.
-To keep memory allocation out of that interval, give each voice its
-own state and reusable space for [Patch](patches.md) results.
+Use `Patch::advance_into` to run a [Patch](patches.md) in an audio
+callback. Each voice needs its own playback state and `PatchStorage`.
+Prepare them together before playback and reuse the pair for every
+observation. Use an allocation-free clock mapping such as `Seconds`.
 
-## Before playback
+## Sizing the buffers
 
-For a Patch timed in seconds, start the voice at time zero. Here we
-allow eight events waiting for delivery and four events to report in
-a single call.
+The two capacities cover different workloads. The first limits
+deliveries waiting inside the Patch. The second limits events returned
+to the host in one call. An event exported under three names takes
+three output slots.
 
 ```rust
 use engelfo::{patch::Seconds, time::Time};
@@ -18,24 +19,26 @@ let mut state = patch.initial(Time::ZERO, "voice", 0, None, &Seconds)?;
 let mut storage = patch.prepare_storage(&mut state, 8, 4)?;
 ```
 
-## During playback
+This voice can queue eight deliveries and report four events per call.
+If capacity runs out, the call leaves the state unchanged. Prepare
+larger buffers outside the callback before retrying.
 
-Suppose you update the controls once per block. Pass the start of this
-block as `now` and the start of the next as `next_delivery`. A threshold
-crossing detected now can then trigger a change at the next block.
+## Reading a block
+
+For one observation per block, pass the start of this block as `now`
+and the start of the next as `next_delivery`, both in host seconds.
 
 ```rust
 patch.advance_into(&mut state, now, next_delivery, &Seconds, &mut storage)?;
 let level = storage.values().next();
 ```
 
-Here the first output controls the level. Read the values in output
-order and take any events from `storage.events()` before the next call
-replaces them.
+`values()` follows the Patch’s output order. Here the first output is
+the level. Read `storage.events()` as well as the values before the
+next call replaces them.
 
-If the buffers fill up, the state stays unchanged. Increase capacity
-outside the callback before retrying. Count each exported name separately
-when one event goes to several outputs.
+Use `reset_into` to reuse a voice. After restoring state from JSON,
+prepare fresh storage before rendering.
 
-To measure how much of your block time a Patch takes, run
-`cargo bench --locked --bench patch` from the repository root.
+Run `cargo bench --locked --bench patch` from the repository root to
+measure Patch playback on your machine.
