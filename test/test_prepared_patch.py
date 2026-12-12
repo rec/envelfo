@@ -223,3 +223,19 @@ def test_overflow_is_rejected_before_export_or_threshold_and_can_retry() -> None
         body, state, Fraction(0), next_delivery=Fraction(1), inputs={'host': 0.5}
     )
     assert result.values == {'x': 1}
+
+
+def test_block_recomputes_chained_signals_for_each_frame() -> None:
+    body = patch.PreparedPatch(
+        envelfos={
+            'product': envelfo.Product(inputs=['sum', 'b']),
+            'sum': envelfo.Sum(inputs=['a', 'b']),
+            'a': envelfo.LFO(rate=1),
+            'b': envelfo.LFO(rate=2),
+        },
+        outputs={'level': 'product'},
+    )
+    inputs = {'a': [0.5, 1.0, -0.5], 'b': [0.5, 0.0, -1.0]}
+    assert patch.observe_block(body, inputs) == {'level': [0.5, 0.0, 1.5]}
+    with pytest.raises(ValueError, match='missing signal'):
+        patch.observe_block(body, {'a': inputs['a']})

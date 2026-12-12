@@ -198,8 +198,8 @@ impl PatchStorage {
     pub fn events(&self) -> impl ExactSizeIterator<Item = OutputEvent<&str>> + '_ {
         self.events.iter().map(|e| OutputEvent {
             at: e.at,
-            port: self.scratch.names[e.port].as_str(),
-            stage: self.scratch.names[e.stage].as_str(),
+            port: self.scratch.bindings.names[e.port].as_str(),
+            stage: self.scratch.bindings.names[e.stage].as_str(),
             activation: e.activation,
         })
     }
@@ -246,10 +246,10 @@ pub struct PatchState {
     definition: Option<Arc<BoundPatch>>,
     at: Time,
     cursor: Time,
-    name: String,
+    name: Arc<str>,
     seed: u64,
     children: Vec<Option<ChildState>>,
-    order: Vec<usize>,
+    order: Arc<[usize]>,
     retained: Vec<Option<f64>>,
     inputs: Vec<Option<f64>>,
     gates: Vec<Gate>,
@@ -287,10 +287,10 @@ pub(crate) mod snapshot {
         definition: Option<Arc<BoundPatch>>,
         at: Time,
         cursor: Time,
-        name: String,
+        name: Arc<str>,
         seed: u64,
         children: Vec<Option<ChildState>>,
-        order: Vec<usize>,
+        order: Arc<[usize]>,
         retained: Vec<Option<f64>>,
         inputs: Vec<Option<f64>>,
         gates: Vec<Gate>,
@@ -299,7 +299,7 @@ pub(crate) mod snapshot {
     }
 
     pub(crate) fn bind(body: &Patch, state: &mut PatchState) -> Result<(), Error> {
-        state.definition = Some(Arc::new(BoundPatch::new(body)?));
+        state.definition = Some(Arc::new(BoundPatch::new(body, &state.name)?));
         for (child, current) in body.children.iter().zip(&mut state.children) {
             match (&child.node, current) {
                 (Node::Envelope(e), Some(ChildState::Envelope(s))) => {
@@ -319,7 +319,7 @@ pub(crate) mod snapshot {
         let order = body.validate()?;
         let invalid = Error::InvalidDefinition("invalid Patch snapshot state");
         let size = body.children.len();
-        if state.order != order
+        if state.order.as_ref() != order
             || state.children.len() != size
             || state.retained.len() != size
             || state.inputs.len() != size
@@ -469,7 +469,7 @@ impl Patch {
         }
         let scratch = Scratch::new(self, state, Some(pending_capacity))?;
         for pending in &mut state.pending {
-            pending.action = Arc::clone(&scratch.actions[pending.order]);
+            pending.action = Arc::clone(&scratch.bindings.actions[pending.order]);
         }
         state
             .pending
@@ -496,7 +496,7 @@ impl Patch {
         storage: &mut PatchStorage,
     ) -> Result<(), Error> {
         storage.begin(self, state)?;
-        let names = Arc::clone(&storage.scratch.names);
+        let names = Arc::clone(&storage.scratch.bindings.names);
         let result = (|| {
             if at < state.at {
                 return Err(Error::TimeReversed);
@@ -547,7 +547,7 @@ impl Patch {
         storage: &mut PatchStorage,
     ) -> Result<(), Error> {
         storage.begin(self, state)?;
-        let names = Arc::clone(&storage.scratch.names);
+        let names = Arc::clone(&storage.scratch.bindings.names);
         let result = (|| {
             if event.at < state.at {
                 return Err(Error::TimeReversed);
@@ -599,7 +599,7 @@ impl Patch {
         storage: &mut PatchStorage,
     ) -> Result<(), Error> {
         storage.begin(self, state)?;
-        let names = Arc::clone(&storage.scratch.names);
+        let names = Arc::clone(&storage.scratch.bindings.names);
         let result = (|| {
             if at < state.at {
                 return Err(Error::TimeReversed);
@@ -653,13 +653,13 @@ impl Patch {
             })
             .collect::<Result<_, Error>>()?;
         Ok(PatchState {
-            definition: Some(Arc::new(BoundPatch::new(self)?)),
+            definition: Some(Arc::new(BoundPatch::new(self, name)?)),
             at,
             cursor: at,
             name: name.into(),
             seed,
             children,
-            order,
+            order: order.into(),
             retained: vec![None; self.children.len()],
             inputs: vec![None; self.children.len()],
             gates: self
@@ -696,7 +696,7 @@ impl Patch {
         }
         let mut next = state.clone();
         let mut scratch = Scratch::new(self, &mut next, None)?;
-        let mut events = OwnedEvents(Vec::new());
+        let mut events = Vec::new();
         self.run(&mut next, at, true, clock, &mut scratch, &mut events)?;
         self.observe(
             &mut next,
@@ -718,10 +718,7 @@ impl Patch {
             })
             .collect::<Result<_, Error>>()?;
         *state = next;
-        Ok(PatchAdvance {
-            values,
-            events: events.0,
-        })
+        Ok(PatchAdvance { values, events })
     }
 
     fn observe(
@@ -750,7 +747,7 @@ impl Patch {
             None => Time::ZERO,
         };
         scratch.edges.clear();
-        for &index in &next.order {
+        for &index in next.order.iter() {
             if let Node::Signal(operator) = &self.children[index].node {
                 let sources = &scratch.bindings.inputs[index];
                 let (value, edge) = operator.observe_with(
@@ -804,7 +801,7 @@ impl Patch {
         let target = self.index(target)?;
         let mut next = state.clone();
         let mut scratch = Scratch::new(self, &mut next, None)?;
-        let mut emitted = OwnedEvents(Vec::new());
+        let mut emitted = Vec::new();
         self.run(
             &mut next,
             event.at,
@@ -819,7 +816,7 @@ impl Patch {
         }
         next.at = event.at;
         *state = next;
-        Ok(emitted.0)
+        Ok(emitted)
     }
 
     /// Settle events without adding a signal observation. Hosts use an exclusive
@@ -836,11 +833,11 @@ impl Patch {
         }
         let mut next = state.clone();
         let mut scratch = Scratch::new(self, &mut next, None)?;
-        let mut events = OwnedEvents(Vec::new());
+        let mut events = Vec::new();
         self.run(&mut next, at, inclusive, clock, &mut scratch, &mut events)?;
         next.at = at;
         *state = next;
-        Ok(events.0)
+        Ok(events)
     }
 
     pub fn set_input(&self, state: &mut PatchState, child: &str, value: f64) -> Result<(), Error> {
@@ -917,7 +914,7 @@ impl Patch {
         };
         for &(order, target) in &routes.connections {
             let connection = &self.connections[order];
-            if state.gates[order].forward(connection, state.seed, scratch.keys[order]) {
+            if state.gates[order].forward(connection, state.seed, scratch.bindings.keys[order]) {
                 if state.pending.len() == scratch.pending_limit.unwrap_or(4096) {
                     return Err(Error::PendingCapacity);
                 }
@@ -925,7 +922,7 @@ impl Patch {
                     at: seconds.checked_add(connection.delay)?,
                     order,
                     target,
-                    action: Arc::clone(&scratch.actions[order]),
+                    action: Arc::clone(&scratch.bindings.actions[order]),
                 });
             }
         }
@@ -954,7 +951,6 @@ impl Patch {
         let current = state.children[target].as_mut().ok_or(Error::Unsupported(
             "commands require an executable Patch child",
         ))?;
-        scratch.stages.clear();
         match (&self.children[target].node, current, &event.command) {
             (Node::LFO { body, .. }, ChildState::Lfo(current), ChildCommand::Playback(command)) => {
                 body.command(current, local, event.ordinal, *command)?;
@@ -966,13 +962,17 @@ impl Patch {
                     ChildCommand::Playback(c) => EnvelopeCommand::Playback(*c),
                     _ => return Err(Error::Unsupported("unsupported Envelope command")),
                 };
-                body.command_with_storage(
-                    current,
-                    &mut scratch.envelopes[target].as_mut().unwrap().commands,
-                    local,
-                    event.ordinal,
-                    command,
-                )?;
+                if let Some(Some(prepared)) = scratch.envelopes.get_mut(target) {
+                    body.command_with_storage(
+                        current,
+                        &mut prepared.commands,
+                        local,
+                        event.ordinal,
+                        command,
+                    )?;
+                } else {
+                    body.command(current, local, event.ordinal, command)?;
+                }
             }
             (Node::SampleHold(body), ChildState::Sample(current), command) => {
                 let command = match command {
@@ -989,39 +989,31 @@ impl Patch {
                     ChildCommand::Advance => StageCommand::Advance,
                     _ => return Err(Error::Unsupported("unsupported Stages command")),
                 };
+                let mut next = current.clone();
                 body.advance_with(
-                    current,
+                    &mut next,
                     local,
                     Some(&Event {
                         at: local,
                         ordinal: event.ordinal,
                         command,
                     }),
-                    &mut IndexedEvents {
-                        events: &mut scratch.stages,
-                        names: &scratch.names,
-                    },
+                    &mut StageEvents(|output: OutputEvent<&str>| {
+                        scratch.charge()?;
+                        let seconds = if output.at == local {
+                            event.at
+                        } else {
+                            clock
+                                .host_time(&self.children[target].name, output.at)?
+                                .ok_or(Error::InvalidDefinition("local event has no host time"))?
+                        };
+                        self.route(state, target, output, seconds, emitted, scratch)
+                    }),
                 )?;
+                state.children[target] = Some(ChildState::Stages(next));
             }
             _ => return Err(Error::Unsupported("unsupported Patch child command")),
         };
-        scratch.charge(scratch.stages.len())?;
-        for indexed in &scratch.stages {
-            let output = OutputEvent {
-                at: indexed.at,
-                port: scratch.names[indexed.port].as_str(),
-                stage: scratch.names[indexed.stage].as_str(),
-                activation: indexed.activation,
-            };
-            let seconds = if output.at == local {
-                event.at
-            } else {
-                clock
-                    .host_time(&self.children[target].name, output.at)?
-                    .ok_or(Error::InvalidDefinition("local event has no host time"))?
-            };
-            self.route(state, target, output, seconds, emitted, scratch)?;
-        }
         Ok(())
     }
 
@@ -1093,32 +1085,23 @@ impl Patch {
                     (&child.node, &mut state.children[index])
                 {
                     let local = clock.local_time(&child.name, seconds)?;
-                    scratch.stages.clear();
+                    let mut next = current.clone();
                     body.advance_with(
-                        current,
+                        &mut next,
                         local,
                         None::<&Event<&str>>,
-                        &mut IndexedEvents {
-                            events: &mut scratch.stages,
-                            names: &scratch.names,
-                        },
+                        &mut StageEvents(|event: OutputEvent<&str>| {
+                            scratch.charge()?;
+                            self.route(state, index, event, seconds, emitted, scratch)
+                        }),
                     )?;
-                    scratch.charge(scratch.stages.len())?;
-                    for indexed in &scratch.stages {
-                        let event = OutputEvent {
-                            at: indexed.at,
-                            port: scratch.names[indexed.port].as_str(),
-                            stage: scratch.names[indexed.stage].as_str(),
-                            activation: indexed.activation,
-                        };
-                        self.route(state, index, event, seconds, emitted, scratch)?;
-                    }
+                    state.children[index] = Some(ChildState::Stages(next));
                 }
             }
             for i in 0..scratch.lfos.len() {
                 let (at, index, marker, local) = scratch.lfos[i];
                 if at == seconds {
-                    scratch.charge(1)?;
+                    scratch.charge()?;
                     let Node::LFO { markers, .. } = &self.children[index].node else {
                         unreachable!()
                     };
@@ -1140,26 +1123,29 @@ impl Patch {
             // Newly queued zero-delay connections join this phase. Newly emitted
             // commands from those deliveries are considered on the next pass.
             scratch.due.clear();
-            scratch
-                .due
-                .extend(state.pending.iter().filter(|e| e.at == seconds).cloned());
+            state.pending.retain(|e| {
+                if e.at == seconds {
+                    scratch.due.push((e.order, e.target));
+                    false
+                } else {
+                    true
+                }
+            });
             // Equal-order entries at this time have identical commands, targets
             // and timestamps, so their relative order cannot change delivery.
-            scratch.due.sort_unstable_by_key(|e| e.order);
-            if !scratch.due.is_empty() {
-                state.pending.retain(|e| e.at != seconds);
-            }
+            scratch.due.sort_unstable();
             for due_index in 0..scratch.due.len() {
-                let event = scratch.due[due_index].clone();
-                scratch.charge(1)?;
-                if *event.action == ConnectionAction::Capture {
-                    state.retained[event.target] = None;
+                let (order, target) = scratch.due[due_index];
+                let action = &self.connections[order].action;
+                scratch.charge()?;
+                if *action == ConnectionAction::Capture {
+                    state.retained[target] = None;
                 } else {
-                    let ordinal = state.children[event.target]
+                    let ordinal = state.children[target]
                         .as_ref()
                         .ok_or(Error::Unsupported("connection target is not executable"))?
                         .next_ordinal()?;
-                    let command = match event.action.as_ref() {
+                    let command = match action {
                         ConnectionAction::Start => ChildCommand::Start,
                         ConnectionAction::Sample => ChildCommand::Sample,
                         ConnectionAction::Cue(cue) => ChildCommand::Cue(cue.as_str()),
@@ -1167,7 +1153,7 @@ impl Patch {
                     };
                     self.deliver(
                         state,
-                        event.target,
+                        target,
                         &ChildEvent {
                             at: seconds,
                             ordinal,
@@ -1191,21 +1177,16 @@ impl Patch {
                     (&child.node, &mut state.children[index])
                 {
                     let local = clock.local_time(&child.name, limit)?;
-                    scratch.stages.clear();
                     body.advance_with(
                         current,
                         local,
                         None::<&Event<&str>>,
-                        &mut IndexedEvents {
-                            events: &mut scratch.stages,
-                            names: &scratch.names,
-                        },
+                        &mut StageEvents(|_: OutputEvent<&str>| {
+                            Err(Error::InvalidDefinition(
+                                "clock mapping skipped Stage events",
+                            ))
+                        }),
                     )?;
-                    if !scratch.stages.is_empty() {
-                        return Err(Error::InvalidDefinition(
-                            "clock mapping skipped Stage events",
-                        ));
-                    }
                 }
             }
             state.cursor = limit;
@@ -1277,22 +1258,23 @@ struct BoundPatch {
     inputs: Vec<Vec<usize>>,
     routes: Vec<BTreeMap<String, Routes>>,
     outputs: Vec<usize>,
+    names: Arc<[String]>,
+    actions: Vec<Arc<ConnectionAction>>,
+    keys: Vec<u64>,
+    markers: usize,
+    thresholds: usize,
 }
 
 /// Reusable transaction buffers for every scheduler phase.
 struct Scratch {
     bindings: Arc<BoundPatch>,
     processed: usize,
-    envelopes: Vec<Option<PreparedEnvelope>>,
+    envelopes: Vec<Option<Box<PreparedEnvelope>>>,
     pending_limit: Option<usize>,
     signals: Vec<Option<f64>>,
     edges: Vec<(usize, &'static str)>,
-    stages: Vec<OutputEvent<usize>>,
-    names: Arc<[String]>,
     lfos: Vec<(Time, usize, usize, Time)>,
-    due: Vec<Pending>,
-    actions: Vec<Arc<ConnectionAction>>,
-    keys: Vec<u64>,
+    due: Vec<(usize, usize)>,
     sample_keys: Vec<u64>,
 }
 
@@ -1305,12 +1287,8 @@ impl Clone for Scratch {
             pending_limit: self.pending_limit,
             signals: self.signals.clone(),
             edges: clone_buffer(&self.edges),
-            stages: clone_buffer(&self.stages),
-            names: Arc::clone(&self.names),
             lfos: clone_buffer(&self.lfos),
             due: clone_buffer(&self.due),
-            actions: self.actions.clone(),
-            keys: self.keys.clone(),
             sample_keys: self.sample_keys.clone(),
         }
     }
@@ -1323,8 +1301,8 @@ fn clone_buffer<T: Clone>(source: &Vec<T>) -> Vec<T> {
 }
 
 impl Scratch {
-    fn charge(&mut self, count: usize) -> Result<(), Error> {
-        self.processed += count;
+    fn charge(&mut self) -> Result<(), Error> {
+        self.processed += 1;
         if self.processed > 4096 {
             return Err(Error::Capacity);
         }
@@ -1367,20 +1345,13 @@ impl<'a> EventSink<'a> for IndexedEvents<'_> {
     }
 }
 
-struct OwnedEvents(Vec<OutputEvent>);
+// Stage events go straight to the transaction's routes, so a voice does
+// not need a separate worst-case event buffer.
+struct StageEvents<F>(F);
 
-impl<'a> EventSink<'a> for OwnedEvents {
+impl<'a, F: FnMut(OutputEvent<&'a str>) -> Result<(), Error>> EventSink<'a> for StageEvents<F> {
     fn emit(&mut self, event: OutputEvent<&'a str>) -> Result<(), Error> {
-        if self.0.len() >= 4096 {
-            return Err(Error::Capacity);
-        }
-        self.0.push(OutputEvent {
-            at: event.at,
-            port: event.port.into(),
-            stage: event.stage.into(),
-            activation: event.activation,
-        });
-        Ok(())
+        (self.0)(event)
     }
 }
 

@@ -125,7 +125,9 @@ def observe_signals(
     seconds: Fraction,
 ) -> tuple[dict[str, float], dict[str, float], list[tuple[str, str]]]:
     """Evaluate one host observation; missing pruned inputs stay absent."""
-    return _observe_signals(body, body.signal_order, signals, retained, seconds)
+    return _observe_signals(
+        body, body.signal_order, dict(signals), dict(retained), seconds
+    )
 
 
 def _observe_signals(
@@ -135,7 +137,6 @@ def _observe_signals(
     retained: dict[str, float],
     seconds: Fraction,
 ) -> tuple[dict[str, float], dict[str, float], list[tuple[str, str]]]:
-    signals, retained = dict(signals), dict(retained)
     emitted: list[tuple[str, str]] = []
     for name in order:
         child = body.envelfos[name]
@@ -241,8 +242,10 @@ def advance_patch(
             tempo_map=tempo_map,
         )
         signals[name] = value.value * value.weight
-    values, retained, edges = observe_signals(
-        _body(definition),
+    body = _body(definition)
+    values, retained, edges = _observe_signals(
+        body,
+        body.signal_order,
         signals,
         state.retained,
         Fraction(0) if state.observed_at is None else at - state.observed_at,
@@ -338,11 +341,16 @@ def observe_block(
             (envelfo.LFO, envelfo.Envelope, envelfo.SampleHold, envelfo.Stages),
         ) or not all(isfinite(v) for v in channel):
             raise ValueError(f'invalid block input: {name}')
-    order = definition.signal_order
+    # Each frame supplies the same leaves. Every reachable operator overwrites
+    # its previous result in topological order, so one workspace suffices.
+    order = [n for n in definition.signal_order if n not in signals]
+    values: dict[str, float] = {}
+    retained: dict[str, float] = {}
+    seconds = Fraction(0)
     for i in range(frames):
-        values, _, _ = _observe_signals(
-            definition, order, {n: v[i] for n, v in signals.items()}, {}, Fraction(0)
-        )
+        for name, channel in signals.items():
+            values[name] = channel[i]
+        _observe_signals(definition, order, values, retained, seconds)
         for name, child in definition.outputs.items():
             if child not in values:
                 raise ValueError(f'missing signal for Patch output: {child}')

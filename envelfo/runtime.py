@@ -47,11 +47,13 @@ def transform_value(
         return envelfo.quantize_value(body, signals[body.input])
     if isinstance(body, envelfo.Affine):
         return body.offset + body.scale * signals[body.input]
-    value = 0.0 if isinstance(body, envelfo.Sum) else 1.0
-    for name in body.inputs:
-        if isinstance(body, envelfo.Sum):
+    if isinstance(body, envelfo.Sum):
+        value = 0.0
+        for name in body.inputs:
             value += signals[name]
-        else:
+    else:
+        value = 1.0
+        for name in body.inputs:
             value *= signals[name]
     return value
 

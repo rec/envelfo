@@ -178,7 +178,7 @@ impl Patch {
 }
 
 impl BoundPatch {
-    pub(super) fn new(patch: &Patch) -> Result<Self, Error> {
+    pub(super) fn new(patch: &Patch, name: &str) -> Result<Self, Error> {
         let mut inputs = Vec::with_capacity(patch.children.len());
         let mut routes = vec![BTreeMap::<String, Routes>::new(); patch.children.len()];
         for child in &patch.children {
@@ -212,58 +212,21 @@ impl BoundPatch {
             .iter()
             .map(|o| patch.index(&o.source))
             .collect::<Result<_, _>>()?;
-        Ok(Self {
-            body: patch.clone(),
-            inputs,
-            routes,
-            outputs,
-        })
-    }
-}
-
-impl Scratch {
-    pub(super) fn new(
-        patch: &Patch,
-        state: &mut PatchState,
-        pending_limit: Option<usize>,
-    ) -> Result<Self, Error> {
-        let bindings = Arc::clone(state.check_definition(patch)?);
-        let mut envelopes = Vec::with_capacity(patch.children.len());
-        for (child, current) in patch.children.iter().zip(&mut state.children) {
-            envelopes.push(match (&child.node, current) {
-                (Node::Envelope(body), Some(ChildState::Envelope(current))) => {
-                    let commands = body.prepare_commands(current)?;
-                    let mut initial = body.initial(Time::ZERO)?;
-                    initial.definition.clone_from(&current.definition);
-                    // Reuse the prepared command capacity for a fresh voice too.
-                    drop(body.prepare_commands(&mut initial)?);
-                    Some(PreparedEnvelope { initial, commands })
-                }
-                _ => None,
-            });
+        // Indexed export records contain only the public port and the
+        // originating stage (or child for LFO and threshold events).
+        let mut names = Vec::new();
+        for output in &patch.event_outputs {
+            names.push(output.name.clone());
         }
-        let mut names: Vec<String> = ["done", "stage.done", "cycle", "turned"]
-            .into_iter()
-            .map(str::to_owned)
-            .collect();
-        for child in &patch.children {
-            names.push(child.name.clone());
-            match &child.node {
-                Node::LFO { markers, .. } => names.extend(markers.iter().map(|m| m.name.clone())),
-                Node::Stages(body) => {
-                    for stage in &body.stages {
-                        names.push(stage.name.clone());
-                        let markers = match &stage.body {
-                            Body::Envelope(e) => &e.markers,
-                            Body::LFO(_) => &stage.markers,
-                        };
-                        names.extend(markers.iter().map(|m| m.name.clone()));
-                    }
+        for (child, ports) in patch.children.iter().zip(&routes) {
+            if ports.values().any(|r| !r.exports.is_empty()) {
+                if let Node::Stages(body) = &child.node {
+                    names.extend(body.stages.iter().map(|s| s.name.clone()));
+                } else {
+                    names.push(child.name.clone());
                 }
-                _ => {}
             }
         }
-        names.extend(patch.event_outputs.iter().map(|o| o.name.clone()));
         names.sort();
         names.dedup();
         let markers = patch
@@ -288,55 +251,87 @@ impl Scratch {
                     _ => format!("start-{i}"),
                 };
                 let target = if c.action == ConnectionAction::Capture {
-                    state.name.clone()
+                    name.to_owned()
                 } else {
-                    format!("patch-{}-{}", state.name, c.target)
+                    format!("patch-{}-{}", name, c.target)
                 };
                 stream_key(0, &format!("{target}:{command}"))
             })
             .collect();
         Ok(Self {
-            processed: 0,
-            bindings,
-            envelopes,
-            sample_keys: patch
+            body: patch.clone(),
+            names: names.into(),
+            markers,
+            thresholds: patch
                 .children
                 .iter()
-                .map(|c| {
-                    if matches!(c.node, Node::SampleHold(_)) {
-                        stream_key(0, &format!("patch-{}-{}:sample-hold", state.name, c.name))
-                    } else {
-                        0
-                    }
-                })
-                .collect(),
-            pending_limit,
-            signals: vec![None; patch.children.len()],
-            edges: Vec::with_capacity(patch.children.len()),
-            names: names.into(),
-            stages: Vec::with_capacity(
-                if patch
-                    .children
-                    .iter()
-                    .any(|c| matches!(c.node, Node::Stages(_)))
-                {
-                    4096
-                } else {
-                    0
-                },
-            ),
-            lfos: Vec::with_capacity(markers),
-            due: Vec::with_capacity(if patch.connections.is_empty() {
-                0
-            } else {
-                pending_limit.unwrap_or(4096)
-            }),
+                .filter(|c| matches!(c.node, Node::Signal(Operator::Threshold { .. })))
+                .count(),
+            keys,
             actions: patch
                 .connections
                 .iter()
                 .map(|c| Arc::new(c.action.clone()))
                 .collect(),
-            keys,
+            inputs,
+            routes,
+            outputs,
+        })
+    }
+}
+
+impl Scratch {
+    pub(super) fn new(
+        patch: &Patch,
+        state: &mut PatchState,
+        pending_limit: Option<usize>,
+    ) -> Result<Self, Error> {
+        let bindings = Arc::clone(state.check_definition(patch)?);
+        let mut envelopes = Vec::new();
+        if pending_limit.is_some() {
+            envelopes.reserve(patch.children.len());
+            for (child, current) in patch.children.iter().zip(&mut state.children) {
+                envelopes.push(match (&child.node, current) {
+                    (Node::Envelope(body), Some(ChildState::Envelope(current))) => {
+                        let commands = body.prepare_commands(current)?;
+                        let mut initial = body.initial(Time::ZERO)?;
+                        initial.definition.clone_from(&current.definition);
+                        // Reuse the prepared command capacity for a fresh voice too.
+                        drop(body.prepare_commands(&mut initial)?);
+                        Some(Box::new(PreparedEnvelope { initial, commands }))
+                    }
+                    _ => None,
+                });
+            }
+        }
+        Ok(Self {
+            processed: 0,
+            lfos: Vec::with_capacity(bindings.markers),
+            edges: Vec::with_capacity(bindings.thresholds),
+            bindings,
+            envelopes,
+            sample_keys: if pending_limit.is_none() {
+                Vec::new()
+            } else {
+                patch
+                    .children
+                    .iter()
+                    .map(|c| {
+                        if matches!(c.node, Node::SampleHold(_)) {
+                            stream_key(0, &format!("patch-{}-{}:sample-hold", state.name, c.name))
+                        } else {
+                            0
+                        }
+                    })
+                    .collect()
+            },
+            pending_limit,
+            signals: vec![None; patch.children.len()],
+            due: Vec::with_capacity(if patch.connections.is_empty() {
+                0
+            } else {
+                pending_limit.unwrap_or(0)
+            }),
         })
     }
 }

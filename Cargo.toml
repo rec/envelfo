@@ -21,6 +21,10 @@ middy = { git = "ssh://git@github.com/rec/middy.git", rev = "de70dfaf194b920c829
 [dev-dependencies]
 serde_json = { version = "1", features = ["preserve_order"] }
 
+# Keep file and line information for failures across the integration binaries.
+[profile.test]
+debug = "line-tables-only"
+
 [[test]]
 name = "midi"
 required-features = ["midi"]
