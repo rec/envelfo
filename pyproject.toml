@@ -43,3 +43,7 @@ line-length = 88
 
 [tool.ruff.format]
 quote-style = "single"
+
+[tool.ty.src]
+# The MIDI CI job checks this module with enveLFO[midi] installed.
+exclude = ["envelfo/midi.py"]

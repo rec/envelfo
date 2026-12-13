@@ -39,7 +39,7 @@ jobs:
           uv run --no-sync pytest
           uv run --no-sync ruff check --select B,E,F,I envelfo test
           uv run --no-sync ruff format --check envelfo test
-          uv run --no-sync ty check envelfo --exclude envelfo/midi.py
+          uv run --no-sync ty check envelfo
       - name: Build source distribution and wheel
         run: uv build --out-dir "$RUNNER_TEMP/envelfo-dist"
       - name: Test installed wheel outside the checkout
@@ -121,6 +121,6 @@ jobs:
         run: |
           uv sync --frozen --extra midi
           uv run --no-sync pytest -q -n 0 test/test_midi.py
-          uv run --no-sync ty check envelfo
+          uv run --no-sync ty check envelfo envelfo/midi.py
           uv run --no-sync ruff check --select B,E,F,I envelfo/midi.py test/test_midi.py test/qualification/midi_output.py
           uv run --no-sync ruff format --check envelfo/midi.py test/test_midi.py test/qualification/midi_output.py
